@@ -26,5 +26,11 @@ else
 fi
 cp -R plugin build/plugin
 sed -i '' "s|__GLIDE_BINARY__|$APP/Contents/MacOS/Glide|" build/plugin/.mcp.json
+if [ "$1" = install ]; then
+    # a copy beside Glide's settings, so the menu's "Claude Code with voice" can find the launcher wherever this folder goes
+    rm -rf "$HOME/Library/Application Support/Glide/plugin"
+    mkdir -p "$HOME/Library/Application Support/Glide"
+    cp -R build/plugin "$HOME/Library/Application Support/Glide/plugin"
+fi
 echo "App:    $APP"
 echo "Plugin: $PWD/build/plugin"

@@ -75,6 +75,7 @@ Glide's four tools work in any app that speaks MCP. From the menu bar icon, open
 | Claude Code | Adds Glide to every Claude Code session, using Claude Code's own command |
 | Codex | Adds three lines to `~/.codex/config.toml`, which the Codex app and its command line share. Quit and reopen Codex afterwards |
 | Other apps: copy the setting | Copies the block that Cursor, the Claude desktop app, Gemini CLI and Windsurf take in their MCP settings |
+| Claude Code with voice (opens Terminal) | Starts the Claude Code session described in the next section, the only one that receives requests you speak |
 
 The same from a terminal, with `claude`, `codex` or `other`:
 
@@ -90,10 +91,10 @@ Only the Claude Code plugin below receives requests you speak to Glide. In every
 
 ## The Claude plugin
 
-With Glide running, start Claude Code with the launcher the build makes:
+With Glide running, choose **Connect to an AI app, Claude Code with voice** in the menu, or start the launcher yourself (`build.sh install` puts a copy beside Glide's settings):
 
 ```bash
-build/plugin/start.sh
+~/Library/Application\ Support/Glide/plugin/start.sh
 ```
 
 It starts Claude Code with Glide and nothing else: none of your other connectors, skills or settings. That matters for cost. Measured on the same Calculator task with Sonnet 5.5:

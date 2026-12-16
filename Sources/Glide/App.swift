@@ -282,6 +282,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (key, title) in [("claude", "Claude Code"), ("codex", "Codex"), ("other", "Other apps: copy the setting")] {
             add(title, #selector(connectTo), to: connect, value: key)
         }
+        add("Claude Code with voice (opens Terminal)", #selector(startClaude), to: connect)
         add("Connect to an AI app").submenu = connect
         menu.addItem(.separator())
 
@@ -354,6 +355,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             log.write(["do": "connect", "to": target, "result": line])
             DispatchQueue.main.async { self.flash(line) }
         }
+    }
+
+    /// Opens the plugin's launcher in Terminal: the one Claude Code session that spoken requests are handed to.
+    @objc func startClaude() {
+        let script = support.appendingPathComponent("plugin/start.sh")
+        guard FileManager.default.isExecutableFile(atPath: script.path) else { return flash("The Claude plugin is not installed. Run build.sh install.") }
+        NSWorkspace.shared.open([script], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration())
     }
 
     @objc func toggleSpeak() {
