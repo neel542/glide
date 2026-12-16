@@ -2,7 +2,7 @@ import AppKit
 
 public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acting, waiting, stopped }
 
-/// Click-through overlay on the main screen: edge glow, top-centre pill, agent cursor.
+/// Click-through overlay on the main screen: edge glow, top-centre pill, agent pointer and its marks.
 @MainActor public final class HUD {
     // live: the blur sits under the pill, so the pill fill is a light dark tint on top of it
     private let stage = Stage(pillFill: NSColor(white: 0, alpha: 0.35).cgColor)
@@ -46,12 +46,43 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         stage.level(CGFloat(min(max(value, 0), 1)))
     }
 
-    public func point(at rect: CGRect?, label: String) {
-        // shortcut: the cursor lives on the overlay's screen only; targets on another display are not drawn.
-        guard let rect, let panel, panel.isVisible, let primary = NSScreen.screens.first else { return stage.label(label) }
-        // Accessibility gives top-left global coordinates measured from the primary screen's top edge
-        let p = CGPoint(x: rect.midX - panel.frame.minX, y: primary.frame.height - rect.midY - panel.frame.minY)
-        stage.point(to: p, label: label, reduce: reduceMotion)
+    /// The agent is about to click this element (Accessibility frame, top-left origin): the pointer glides there,
+    /// presses, and the element's frame lights up briefly. Returns at once; the click itself is never held up.
+    public func point(at rect: CGRect?, label: String) { act(rect, label, typing: false) }
+
+    /// The agent is about to type into this field: the pointer glides there and becomes a blinking caret,
+    /// and the field stays outlined with a sweep of light until `typingDone()`, the next point or a state change.
+    public func typing(in rect: CGRect?, label: String) { act(rect, label, typing: true) }
+
+    /// The text is in: the field's outline fades and the caret turns back into the arrow.
+    public func typingDone() { stage.endTyping(reduce: reduceMotion) }
+
+    /// Draws an arrow from a short label to this element (Accessibility frame), for showing the person where something is.
+    /// It stays `seconds`, then fades by itself.
+    public func arrow(to rect: CGRect, label: String, seconds: Double = 4) {
+        guard let r = layerRect(rect) else { return }
+        stage.annotate(r, label: label, seconds: seconds, reduce: reduceMotion)
+    }
+
+    /// A task finished well: a check mark in the orb, one sweep of the edge and a short burst of confetti.
+    public func finish() {
+        guard panel?.isVisible == true else { return }
+        stage.finish(reduce: reduceMotion)
+    }
+
+    /// The request, shown small and dim above the answer, so question and answer read apart. Empty removes it.
+    public func question(_ text: String) { stage.set(question: text, animated: panel?.isVisible == true) }
+
+    private func act(_ rect: CGRect?, _ label: String, typing: Bool) {
+        // shortcut: the pointer lives on the overlay's screen only; targets on another display are not drawn.
+        guard let rect, let r = layerRect(rect) else { return stage.label(label) }
+        stage.act(on: r, label: label, typing: typing, reduce: reduceMotion)
+    }
+
+    /// An Accessibility frame in the overlay's layer space, or nil while the overlay is not on screen.
+    private func layerRect(_ rect: CGRect) -> CGRect? {
+        guard let panel, panel.isVisible, let primary = NSScreen.screens.first else { return nil }
+        return Motion.layerRect(rect, panel: panel.frame, primaryHeight: primary.frame.height)
     }
 
     /// Renders the HUD for a state offscreen (no window shown), for visual review.
@@ -63,7 +94,7 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         s.set(text: text, animated: false)
         s.set(steps: steps, done: done, animated: false)
         if state != .idle { s.apply(state, activate: true, reduce: true) }
-        if state == .acting { s.showCursor(at: CGPoint(x: size.width * 0.62, y: size.height * 0.42), label: "Send") }
+        if state == .acting { s.showPointer(at: CGPoint(x: size.width * 0.62, y: size.height * 0.42), label: "Send") }
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
