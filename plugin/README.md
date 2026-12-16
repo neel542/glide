@@ -5,7 +5,7 @@ Lets Claude Code drive this Mac through the Glide app, on your own Claude subscr
 ## Before you load it
 
 1. The Glide app must be running (it listens on `~/Library/Application Support/Glide/glide.sock`).
-2. In `.mcp.json`, `__GLIDE_BINARY__` must be the absolute path to the Glide binary. The build script fills this in; if you set it by hand, use the full path, for example `/Applications/Glide.app/Contents/MacOS/Glide`. Claude Code starts it as `Glide mcp`.
+2. In `.mcp.json`, `__GLIDE_BINARY__` must be the absolute path to the Glide binary. The build script fills this in; if you set it by hand, use the full path, for example `/Applications/Glide.app/Contents/MacOS/Glide`. Claude Code starts it as `Glide mcp channel` (the word `channel` is what lets spoken requests through; other apps start it as plain `Glide mcp`).
 
 ## Load it
 
@@ -31,7 +31,7 @@ A usual setup costs far more per request than `start.sh`, because every connecto
 
 - `agents/glide-operator.md`: the helper that does one task with a fresh start and answers in one line. Its rules for working cheaply and safely are in that file.
 - `skills/operate-my-mac`: hands a task to that helper.
-- `.mcp.json`: starts `Glide mcp`, which gives Claude four tools: `get_screen`, `execute_plan`, `save_recipe`, `say`.
+- `.mcp.json`: starts `Glide mcp channel`, which gives Claude four tools: `get_screen`, `execute_plan`, `save_recipe`, `say`.
 
 ## Check it
 

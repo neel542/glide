@@ -11,8 +11,12 @@ let socketPath = support.appendingPathComponent("glide.sock").path
 let args = Array(CommandLine.arguments.dropFirst())
 
 switch args.first {
-case "mcp":  // started by Claude Code as the plugin's tool server
-    runMCP(socketPath: socketPath)
+case "mcp":  // the tool server an AI app starts; "channel" is the Claude Code plugin, which also gets spoken requests
+    runMCP(socketPath: socketPath, channel: args.contains("channel"))
+case "connect":  // the menu's Connect items, for a terminal: Glide connect claude | codex | other
+    let binary = Bundle.main.executablePath ?? CommandLine.arguments[0]
+    print(args.count > 1 && args[1] == "other" ? Connect.snippet(binary: binary) : Connect.to(args.count > 1 ? args[1] : "", binary: binary))
+    exit(0)
 case "send":  // one command to the running app, for scripts and checks
     guard args.count > 1, let msg = (try? JSONSerialization.jsonObject(with: Data(args[1].utf8))) as? [String: Any] else {
         print("usage: Glide send '{\"cmd\": \"status\"}'")

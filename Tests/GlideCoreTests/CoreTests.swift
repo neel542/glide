@@ -218,3 +218,21 @@ import Testing
 @Test func nothingOwnsAPointOffEveryScreen() {
     #expect(Screen.owner(at: CGPoint(x: -90_000, y: -90_000)) == nil)  // so a click there is refused, never sent blind
 }
+
+@Test func codexSettingsGainGlideOnceAndKeepTheRest() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("glide-codex-\(UUID().uuidString).toml")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"/bin/other\"".write(to: file, atomically: true, encoding: .utf8)  // no newline at the end
+    #expect(try Connect.codex(binary: "/Users/a b/Glide \"x\".app/Contents/MacOS/Glide", file: file))
+    #expect(try !Connect.codex(binary: "/somewhere/else/Glide", file: file))  // second time changes nothing
+    let text = try String(contentsOf: file, encoding: .utf8)
+    #expect(text.hasPrefix("model = \"x\"\n\n[mcp_servers.other]\ncommand = \"/bin/other\"\n\n[mcp_servers.glide]\n"))
+    #expect(text.hasSuffix("command = \"/Users/a b/Glide \\\"x\\\".app/Contents/MacOS/Glide\"\nargs = [\"mcp\"]\n"))
+    #expect(text.components(separatedBy: "[mcp_servers.glide]").count == 2)
+}
+
+@Test func theSettingForOtherAppsIsJSONThatStartsTheToolServer() throws {
+    let block = try JSONSerialization.jsonObject(with: Data(Connect.snippet(binary: "/Apps/Glide.app/Contents/MacOS/Glide").utf8)) as? [String: [String: [String: Any]]]
+    #expect(block?["mcpServers"]?["glide"]?["command"] as? String == "/Apps/Glide.app/Contents/MacOS/Glide")
+    #expect(block?["mcpServers"]?["glide"]?["args"] as? [String] == ["mcp"])
+}

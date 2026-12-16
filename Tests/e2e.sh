@@ -51,8 +51,9 @@ check "memory steady over 300 calls ($((before / 1024)) to $((after / 1024)) MB)
 
 # Claude's side: the plugin's tool server, talking to this same app
 mcp=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute_plan","arguments":{"actions":[{"do":"open_url","url":"javascript:alert(1)"}],"request":"x"}}}'; sleep 2) | "$BIN" mcp)
-check "plugin server lists its tools" "$mcp" 'execute_plan'
-check "plugin server reaches the app, and the app refuses a script link" "$mcp" 'denied'
+check "tool server lists its tools" "$mcp" 'execute_plan'
+case "$mcp" in *claude/channel*) echo "FAIL  a plain tool server must not claim the Claude channel"; fail=1 ;; *) echo "ok    a plain tool server does not claim the Claude channel" ;; esac
+check "tool server reaches the app, and the app refuses a script link" "$mcp" 'denied'
 
 # hard request with Claude listening: it must arrive as a channel message
 echo '{"speak": false, "brain": "claude"}' > "$GLIDE_HOME/config.json"
@@ -61,6 +62,8 @@ kill $APP; wait $APP 2>/dev/null
 for i in 1 2 3 4 5 6 7 8 9 10; do "$BIN" send '{"cmd":"status"}' | grep -q '"status":"ok"' && break; sleep 0.5; done
 check "with nobody listening, it says Claude is not connected" "$("$BIN" send '{"cmd":"ask","text":"tidy my inbox"}')" 'not connected'
 mcp=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 1.5; "$BIN" send '{"cmd":"ask","text":"tidy my inbox"}' >/dev/null; sleep 2) | "$BIN" mcp)
+check "a plain tool server (Codex, Cursor) leaves the request for Claude" "$mcp$("$BIN" send '{"cmd":"status"}')" '"claude":false'
+mcp=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 1.5; "$BIN" send '{"cmd":"ask","text":"tidy my inbox"}' >/dev/null; sleep 2) | "$BIN" mcp channel)
 check "a hard request reaches Claude as a channel message" "$mcp" 'notifications/claude/channel'
 check "the message carries the user's words" "$mcp" 'tidy my inbox'
 

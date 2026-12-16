@@ -84,7 +84,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
 
         voice.onLevel = { [unowned self] level in self.hud.level(level) }
-        armTalkKey()
+        // A test copy (GLIDE_HOME) stays deaf to the talk key: with the real Glide also running, both would act on the same words.
+        if ProcessInfo.processInfo.environment["GLIDE_HOME"] == nil { armTalkKey() }
         Task {
             do {
                 try await voice.prepare()  // the very first launch compiles the speech models, about 20 seconds, once
@@ -184,14 +185,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func talkDown() {
-        guard voiceReady else { return flash("Voice is still loading.") }
+        // every way the talk key can fail leaves a line in the log, so "nothing happened" can be explained afterwards
+        func refuse(_ why: String, _ line: String) {
+            log.write(["do": "heard", "status": why])
+            flash(line)
+        }
+        guard voiceReady else { return refuse("loading", "Voice is still loading.") }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
         case .notDetermined: return AVCaptureDevice.requestAccess(for: .audio) { _ in }  // the person pressed the talk key, so this is the moment to ask
-        default: return flash("The microphone is off for Glide. Turn it on from the menu bar icon.")
+        default: return refuse("microphone off", "The microphone is off for Glide. Turn it on from the menu bar icon.")
         }
         voice.stopSpeaking()
-        do { try voice.startListening() } catch { return flash("The microphone did not start.") }
+        do { try voice.startListening() } catch { return refuse("no microphone: \(error)", "No microphone was found. Pick one in System Settings, Sound, Input.") }
         listening = true
         changes += 1
         hud.steps([], done: 0)
@@ -204,7 +210,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         listening = false
         Task {
             let text = ((try? await voice.stopListening()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { return set(.idle) }
+            let heard = voice.heard
+            log.write(["do": "heard", "seconds": (heard.seconds * 10).rounded() / 10, "peak": (Double(heard.peak) * 1000).rounded() / 1000, "chars": text.count])
+            if text.isEmpty {
+                set(.idle)
+                // peak under 0.01 is a microphone that sent silence, not speech that was misheard
+                return flash(heard.peak < 0.01 ? "The microphone sent no sound. Check System Settings, Sound, Input."
+                    : heard.seconds < 1 ? "That was too short. Keep Right Option held while you speak."
+                    : "I did not catch that. Hold Right Option, speak, then let go.")
+            }
             if recorder.isRecording { return learned(text) }
             show(.thinkingLocal, text)
             let pilot = pilot!
@@ -264,6 +278,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let safety = NSMenu()
         for (i, s) in App.switches.enumerated() { add(s.title, #selector(toggleSafety), to: safety, checked: config[keyPath: s.key]).tag = i }
         add("Safety").submenu = safety
+        let connect = NSMenu()
+        for (key, title) in [("claude", "Claude Code"), ("codex", "Codex"), ("other", "Other apps: copy the setting")] {
+            add(title, #selector(connectTo), to: connect, value: key)
+        }
+        add("Connect to an AI app").submenu = connect
         menu.addItem(.separator())
 
         add(AXIsProcessTrusted() ? "Accessibility: on" : "Accessibility: off. Click to turn on", AXIsProcessTrusted() ? nil : #selector(allowAccessibility))
@@ -320,6 +339,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         save()
         log.write(["do": "safety", "switch": s.title, "on": config[keyPath: s.key]])
         flash(config[keyPath: s.key] ? "On: \(s.title)." : "Off. \(s.off)")
+    }
+
+    @objc func connectTo(_ sender: NSMenuItem) {
+        let target = sender.representedObject as? String ?? "", binary = Bundle.main.executablePath ?? ""
+        if target == "other" {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Connect.snippet(binary: binary), forType: .string)
+            return flash("Copied. Paste it into that app's MCP settings.")
+        }
+        let log = log!
+        DispatchQueue.global().async {  // Claude Code's own command takes a second or two
+            let line = Connect.to(target, binary: binary)
+            log.write(["do": "connect", "to": target, "result": line])
+            DispatchQueue.main.async { self.flash(line) }
+        }
     }
 
     @objc func toggleSpeak() {

@@ -2,7 +2,7 @@
   "mcpServers": {
     "glide": {
       "command": "__GLIDE_BINARY__",
-      "args": ["mcp"]
+      "args": ["mcp", "channel"]
     }
   }
 }

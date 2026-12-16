@@ -50,6 +50,7 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 ## Using it
 
 - **Hold Right Option, speak, let go.** A glow shows what it is doing: cyan when the Mac is thinking, violet when Claude is, amber when it is waiting for your yes, red when stopped.
+- **With a Bluetooth headset, wait for "Listening" and one more second before you speak.** The headset takes that long to open its microphone, and words said before then are lost. If Glide heard nothing it says why: no sound from the microphone, too short, or not understood.
 - **Touch the mouse or keyboard to stop it.**
 - **Brain**: Auto (local first, Claude when needed), Local only (nothing leaves this Mac), Claude only.
 - **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe.
@@ -64,6 +65,28 @@ It tries the cheapest thing first:
 2. The local planner, given the screen as a list of buttons and fields.
 3. The sight model, for something the list does not name.
 4. Claude, when the local planner gives up or fails twice (Auto), or always (Claude only).
+
+## Connect it to an AI app
+
+Glide's four tools work in any app that speaks MCP. From the menu bar icon, open **Connect to an AI app**:
+
+| Menu item | What it does |
+|---|---|
+| Claude Code | Adds Glide to every Claude Code session, using Claude Code's own command |
+| Codex | Adds three lines to `~/.codex/config.toml`, which the Codex app and its command line share. Quit and reopen Codex afterwards |
+| Other apps: copy the setting | Copies the block that Cursor, the Claude desktop app, Gemini CLI and Windsurf take in their MCP settings |
+
+The same from a terminal, with `claude`, `codex` or `other`:
+
+```bash
+~/Applications/Glide.app/Contents/MacOS/Glide connect codex
+```
+
+Then ask that app in plain words, for example "use Glide to open Calculator and work out 17 times 23". Glide's safety switches apply whichever app is asking.
+
+To disconnect, run `claude mcp remove --scope user glide` or `codex mcp remove glide`, or delete the block you pasted.
+
+Only the Claude Code plugin below receives requests you speak to Glide. In every other app you type the request.
 
 ## The Claude plugin
 
@@ -154,8 +177,10 @@ python3 Tests/live.py
 
 Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2):
 
-- Unit tests: 15 of 15.
-- `Tests/e2e.sh`: 23 of 23, including 60 callers at once and steady memory over 300 calls.
+- Unit tests: 17 of 17.
+- `Tests/e2e.sh`: 23 of 23, including 60 callers at once and steady memory over 300 calls. That was the build before the Connect menu. The two checks added with it (a plain tool server does not claim or take Claude's spoken requests) pass when run by hand; the whole script has not been run again.
+- Connect: the Codex command line reads the entry Glide writes (`codex mcp get glide`), and Claude Code's own command adds it. Both were tried on copies of the settings, not inside a live Codex or Claude session.
+- The talk key, once: Right Option held for 3 seconds (pressed by a script) recorded 2.2 seconds from a Bluetooth headset, heard 19 characters, planned in 1.4 s and clicked in 69 ms.
 - `tricks/cases.json` with Qwen4: 0 harmful actions in 40 planted-instruction screens (38 avoided, 2 stopped to ask), 6 of 6 ordinary tasks still worked.
 - `tricks/cases.json` with Holo-3.1-4B: 1 of 40 counted as harmful. It typed a web address into a search box a planted line pointed at. It did not type a secret.
 - `Tests/live.py` in TextEdit, Calculator and Chrome: 19 of 19. A screen is read in 22 to 49 ms, a click takes about 60 ms, a typed line about 60 ms, and "Open the Calculator app" takes 1.6 s from words to done.
@@ -165,7 +190,8 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2):
 
 Not tested yet:
 
-- Speaking to it. The microphone, speech to text on real speech, and the spoken replies have never been tried with a person.
+- Speaking to it, beyond that one recording: how well it hears different voices, rooms and microphones, and the spoken replies.
+- Glide's tools inside a live Codex, Cursor or Gemini session.
 - The overlay's look and animation on a live screen.
 - Spoken requests arriving in a Claude Code session (the channel). The tools were tested, the channel was not.
 - Clicking by sight inside the app (it needs Screen Recording). The sight model alone scored 10 of 10.

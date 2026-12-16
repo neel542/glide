@@ -4,6 +4,7 @@ import Foundation
 
 public enum VoiceError: Error {
     case notPrepared
+    case noMicrophone
 }
 
 /// Speech in (Parakeet TDT v3) and speech out (Kokoro ANE v3), both on device via FluidAudio.
@@ -16,7 +17,9 @@ public final class Voice {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var captured: [Float] = []  // mono, at the mic's native rate, guarded by lock
-    private var captureRate: Double = 16_000
+    private var captureRate: Double = 16_000  // guarded by lock: a Bluetooth headset changes rate as its microphone opens
+    /// How long the last recording was and how loud it got (0...1), so a silent microphone can be told from unclear speech.
+    public private(set) var heard: (seconds: Double, peak: Float) = (0, 0)
     private var player: AVAudioPlayer?
     private var speakGeneration = 0  // bumped by stopSpeaking so a speak still synthesizing never starts
 
@@ -39,13 +42,18 @@ public final class Voice {
     public func startListening() throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        // A Mac with no microphone reports an empty format, and a tap on it raises an exception that ends the app.
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noMicrophone }
         lock.withLock { captured.removeAll(keepingCapacity: true) }
-        captureRate = format.sampleRate
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        // format nil: the tap follows whatever the device delivers, read per buffer below
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self, let channel = buffer.floatChannelData?[0] else { return }
             let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-            self.lock.withLock { self.captured.append(contentsOf: samples) }
+            self.lock.withLock {
+                self.captureRate = buffer.format.sampleRate
+                self.captured.append(contentsOf: samples)
+            }
             guard let onLevel = self.onLevel, !samples.isEmpty else { return }
             let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
             let level = min(1, max(0, (20 * log10(max(rms, 1e-7)) + 50) / 50))  // -50 dBFS..0 dBFS mapped to 0...1
@@ -58,9 +66,10 @@ public final class Voice {
     public func stopListening() async throws -> String {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        let raw = lock.withLock { captured }
+        let (raw, rate) = lock.withLock { (captured, captureRate) }
         lock.withLock { captured.removeAll() }
-        var samples = try AudioConverter().resample(raw, from: captureRate)
+        heard = (Double(raw.count) / rate, raw.reduce(0) { max($0, abs($1)) })
+        var samples = try AudioConverter().resample(raw, from: rate)
         // Parakeet rejects clips under its minimum length; a quick tap is padded with silence instead of failing.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
         if samples.count < minimum { samples += [Float](repeating: 0, count: minimum - samples.count) }
