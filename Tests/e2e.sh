@@ -58,6 +58,24 @@ check "tool server lists its tools" "$mcp" 'execute_plan'
 case "$mcp" in *claude/channel*) echo "FAIL  a plain tool server must not claim the Claude channel"; fail=1 ;; *) echo "ok    a plain tool server does not claim the Claude channel" ;; esac
 check "tool server reaches the app, and the app refuses a script link" "$mcp" 'denied'
 
+# the shortcut's session, driven the way a test copy allows: no microphone is opened and the keys themselves are not taken
+out=$("$BIN" send '{"cmd":"call"}')
+check "the shortcut starts a session" "$out" '"hearing":true'
+check "and opens the bar for typing" "$out" '"bar":true'
+out=$("$BIN" send '{"cmd":"hear","text":"What is two plus two? Answer in one short sentence."}')
+"$BIN" send '{"cmd":"hear","text":"What is three plus three? Answer in one short sentence."}' >/dev/null
+check "a thing said closes the bar" "$out" '"bar":false'
+for i in $(seq 1 60); do [ "$(grep -c ' plus ' "$GLIDE_HOME/history.jsonl")" -ge 2 ] && break; sleep 0.25; done
+check "two things said run one after the other" "$(grep -o 'two plus two\|three plus three' "$GLIDE_HOME/history.jsonl" | tr '\n' ' ')" 'two plus two three plus three'
+check "and both finish" "$(grep ' plus ' "$GLIDE_HOME/history.jsonl" | grep -c '"status":"done"')" "2"
+"$BIN" send '{"cmd":"hear","text":"Write twelve lines about the sea."}' >/dev/null
+"$BIN" send '{"cmd":"hear","text":"What is five times five?"}' >/dev/null
+"$BIN" send '{"cmd":"hear","text":"stop"}' >/dev/null
+sleep 4
+check "stop ends the task in hand" "$(grep 'the sea' "$GLIDE_HOME/history.jsonl")" '"status":"cancelled"'
+check "and drops what was waiting behind it" "$(grep -c 'five times five' "$GLIDE_HOME/history.jsonl")" "0"
+check "the shortcut again ends the session" "$("$BIN" send '{"cmd":"call"}')" '"hearing":false'
+
 # hard request with Claude listening: it must arrive as a channel message
 echo '{"speak": false, "brain": "claude"}' > "$GLIDE_HOME/config.json"
 kill $APP; wait $APP 2>/dev/null

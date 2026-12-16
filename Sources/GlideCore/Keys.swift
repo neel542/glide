@@ -55,4 +55,14 @@ public enum Keys {
         }
         return code.map { ($0, flags) }
     }
+
+    /// A shortcut for the system's hot-key service: the key code and Carbon's modifier bits.
+    /// nil without Command, Option or Control: a bare key, or Shift and a key, would be taken away from every app's typing.
+    public static func hotkey(_ chord: String, layout: [String: CGKeyCode]? = nil) -> (code: UInt32, modifiers: UInt32)? {
+        guard let key = parse(chord, layout: layout) else { return nil }
+        let bits: [(CGEventFlags, Int)] = [(.maskCommand, cmdKey), (.maskShift, shiftKey), (.maskAlternate, optionKey), (.maskControl, controlKey)]
+        let modifiers = bits.reduce(0) { key.flags.contains($1.0) ? $0 | $1.1 : $0 }
+        guard modifiers & ~shiftKey != 0 else { return nil }
+        return (UInt32(key.code), UInt32(modifiers))
+    }
 }

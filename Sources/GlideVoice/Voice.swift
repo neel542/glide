@@ -17,10 +17,6 @@ public final class Voice {
     private var tts: KokoroAneManager?
     private let engine = AVAudioEngine()
     private let lock = NSLock()
-    private var captured: [Float] = []  // mono, at the mic's native rate, guarded by lock
-    private var captureRate: Double = 16_000  // guarded by lock: a Bluetooth headset changes rate as its microphone opens
-    /// How long the last recording was and how loud it got (0...1), so a silent microphone can be told from unclear speech.
-    public private(set) var heard: (seconds: Double, peak: Float) = (0, 0)
     private var player: AVAudioPlayer?
     private var speakGeneration = 0  // bumped by stopSpeaking so a speak still synthesizing never starts
     private var meter: (blocks: Int, level: Float, room: Float) = (0, 0, 0)  // guarded by lock
@@ -48,39 +44,6 @@ public final class Voice {
 
     // MARK: Speech to text
 
-    public func startListening() throws {
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        // A Mac with no microphone reports an empty format, and a tap on it raises an exception that ends the app.
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noMicrophone }
-        lock.withLock { captured.removeAll(keepingCapacity: true) }
-        input.removeTap(onBus: 0)
-        // format nil: the tap follows whatever the device delivers, read per buffer below
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            guard let self, let channel = buffer.floatChannelData?[0] else { return }
-            let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-            self.lock.withLock {
-                self.captureRate = buffer.format.sampleRate
-                self.captured.append(contentsOf: samples)
-            }
-            guard let onLevel = self.onLevel, !samples.isEmpty else { return }
-            let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
-            let level = min(1, max(0, (20 * log10(max(rms, 1e-7)) + 50) / 50))  // -50 dBFS..0 dBFS mapped to 0...1
-            DispatchQueue.main.async { onLevel(level) }
-        }
-        engine.prepare()
-        try engine.start()
-    }
-
-    public func stopListening() async throws -> String {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        let (raw, rate) = lock.withLock { (captured, captureRate) }
-        lock.withLock { captured.removeAll() }
-        heard = (Double(raw.count) / rate, raw.reduce(0) { max($0, abs($1)) })
-        return try await transcribe(raw, rate: rate)
-    }
-
     public func transcribe(_ raw: [Float], rate: Double) async throws -> String {
         var samples = try AudioConverter().resample(raw, from: rate)
         // Parakeet rejects clips under its minimum length; a quick tap is padded with silence instead of failing.
@@ -91,7 +54,7 @@ public final class Voice {
         return try await asr.transcribe(samples, decoderState: &state).text
     }
 
-    /// Keeps the microphone open and hands back each thing said, cut where the speaker pauses, until `stopWaiting` or `startListening`.
+    /// Keeps the microphone open and hands back each thing said, cut where the speaker pauses, until `stopWaiting`.
     /// Nothing is transcribed or kept here: the caller decides what to do with each clip.
     public func startWaiting(_ onUtterance: @escaping ([Float], Double) -> Void) throws {
         let input = engine.inputNode
@@ -105,6 +68,10 @@ public final class Voice {
             let rate = buffer.format.sampleRate
             let clip = cut.feed(Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))), rate: rate)
             self.lock.withLock { self.meter = (self.meter.blocks + 1, cut.level, cut.room) }
+            if let onLevel = self.onLevel {
+                let level = min(1, max(0, (20 * log10(max(cut.level, 1e-7)) + 50) / 50))  // -50 dBFS..0 dBFS mapped to 0...1
+                DispatchQueue.main.async { onLevel(level) }
+            }
             if let clip { DispatchQueue.main.async { onUtterance(clip, rate) } }
         }
         engine.prepare()

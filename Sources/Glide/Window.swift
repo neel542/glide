@@ -66,7 +66,7 @@ struct MainView: View {
         let entries = app.status.entries
         return VStack(alignment: .leading, spacing: 0) {
             if entries.isEmpty {
-                Text("Tap \(HoldKey.label(app.config.talkKey)) and type what you want done. Every request is kept here with what Glide did.")
+                Text("Press \(Hotkey.label(app.config.shortcut)), then say or type what you want done. Every request is kept here with what Glide did.")
                     .font(.system(size: 13)).foregroundStyle(.secondary).padding(16)
             } else {
                 HStack {
@@ -138,8 +138,8 @@ struct MainView: View {
                     Toggle("Listen for the name", isOn: Binding(get: { app.config.wake }, set: { app.setWake($0) }))
                     TextField("Name", text: app.bind(\.wakeName), prompt: Text("Jarvis"))
                     if app.config.wake, !app.overheard.isEmpty { LabeledContent("Last heard", value: app.overheard).lineLimit(1) }
-                    Picker("Talk key", selection: Binding(get: { app.config.talkKey }, set: { app.setTalkKey($0) })) {
-                        ForEach(HoldKey.keys.map(\.name), id: \.self) { Text(HoldKey.label($0)).tag($0) }
+                    Picker("Shortcut", selection: Binding(get: { app.config.shortcut }, set: { app.setShortcut($0) })) {
+                        ForEach(Hotkey.choices, id: \.self) { Text(Hotkey.label($0)).tag($0) }
                     }
                     Toggle("Speak replies", isOn: app.bind(\.speak))
                 }

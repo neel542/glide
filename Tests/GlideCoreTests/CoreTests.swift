@@ -42,6 +42,15 @@ import Testing
     #expect(Guard.openURL("javascript:alert(1)", trusted: trusted) == .deny("Glide only opens http and https links."))
 }
 
+@Test func aShortcutNeedsARealModifier() {
+    let layout: [String: CGKeyCode] = ["7": 26]
+    #expect(Keys.hotkey("option+7", layout: layout).map { [$0.code, $0.modifiers] } == [26, 0x800])
+    #expect(Keys.hotkey("ctrl+space", layout: layout).map { [$0.code, $0.modifiers] } == [49, 0x1000])
+    #expect(Keys.hotkey("7", layout: layout) == nil)  // a bare key would be taken from every app's typing
+    #expect(Keys.hotkey("shift+7", layout: layout) == nil)
+    #expect(Keys.hotkey("option+nokey", layout: layout) == nil)
+}
+
 @Test func keysParse() {
     #expect(Keys.parse("cmd+shift+t")?.code == 17)
     #expect(Keys.parse("cmd+shift+t")?.flags == [.maskCommand, .maskShift])

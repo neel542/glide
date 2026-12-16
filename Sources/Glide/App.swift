@@ -19,10 +19,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var pilot: Pilot!
     var log: Log!
-    var holdKey: HoldKey?
+    var hotkey: Hotkey?
+    var presses = 0  // times the shortcut arrived, for checks
     var pressure: DispatchSourceMemoryPressure?
     var voiceReady = false
-    var listening = false
+    /// The shortcut's session: every thing said is a request until the shortcut is pressed again. The menu bar icon shows it.
+    var hearing = false {
+        didSet { item.button?.image = NSImage(systemSymbolName: hearing ? "waveform.circle.fill" : "circle.circle", accessibilityDescription: hearing ? "Glide is listening" : "Glide") }
+    }
+    var turn = 0  // goes up when "stop" or a typed request arrives, so what was said and still waits its turn is dropped
+    var spoken = 0  // goes up with each thing said in a session, so only a silent session ends itself
     @Published var shown = HUDState.idle  // what the overlay shows, which the window's ring follows
     @Published var last = ""  // the last line Glide showed, repeated in the window
     @Published var status = Status()
@@ -109,7 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     }
                     return ["status": DispatchQueue.main.sync { MainActor.assumeIsolated { self.openWindow(png: png) } } ? "ok" : "error"]
                 }
-                if cmd == "bar" {  // opens the type bar, as a tap of the talk key does; with "png", draws it to that file without showing it
+                if cmd == "bar" {  // opens the type bar, as the menu item does; with "png", draws it to that file without showing it
                     return DispatchQueue.main.sync { MainActor.assumeIsolated {
                         guard let png = msg["png"] as? String else {
                             self.openBar()
@@ -133,6 +139,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                         return ["status": "ok", "on": self.config.wake, "running": w.running, "blocks": w.blocks, "level": w.level, "room": w.room]
                     } }
                 }
+                if cmd == "status" {  // with the app's own part: does it hold the shortcut, how often did it arrive, is a session on
+                    var reply = work.sync { pilot.command(msg) }
+                    let (held, presses, hearing) = DispatchQueue.main.sync { MainActor.assumeIsolated { (self.hotkey != nil, self.presses, self.hearing) } }
+                    reply["shortcut"] = held
+                    reply["presses"] = presses
+                    reply["hearing"] = hearing
+                    return reply
+                }
+                if self.testCopy, cmd == "call" || cmd == "hear" {  // a test copy only, which never opens a microphone: the shortcut, and a thing said in its session
+                    return DispatchQueue.main.sync { MainActor.assumeIsolated {
+                        if cmd == "call" { self.call() } else { self.said(msg["text"] as? String ?? "", session: true) }
+                        return ["status": "ok", "hearing": self.hearing, "bar": self.bar.isVisible]
+                    } }
+                }
                 if cmd == "ask", let text = msg["text"] as? String {  // asked over the socket: its answer shows under the request, as a typed one does
                     DispatchQueue.main.async { MainActor.assumeIsolated { self.asked = text; self.hud.question("") } }
                 }
@@ -149,8 +169,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         NSApp.mainMenu = mainMenu()
 
         voice.onLevel = { [unowned self] level in self.hud.level(level) }
-        // A test copy (GLIDE_HOME) stays deaf to the talk key: with the real Glide also running, both would act on the same words.
-        if !testCopy { armTalkKey() }
+        // A test copy (GLIDE_HOME) never takes the shortcut: with the real Glide also running, both would act on the same words.
+        if !testCopy { armShortcut() }
         Task {
             do {
                 try await voice.prepare()  // the very first launch compiles the speech models, about 20 seconds, once
@@ -295,7 +315,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         }
         if !status.accessibility { return "Turn on Accessibility so Glide can click and type" }
         if status.models.isEmpty, config.brain != "claude" { return "Open LM Studio and load a model" }
-        return "Tap \(HoldKey.label(config.talkKey)) to type, hold it to speak" + (config.wake ? ", or say \"\(config.wakeName)\"" : "")
+        return "Press \(Hotkey.label(config.shortcut)), then say or type it" + (config.wake ? ", or say \"\(config.wakeName)\"" : "")
     }
 
     /// A two-way link from a control in the window to one setting, saved as it changes.
@@ -328,13 +348,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     // MARK: requests
 
-    /// One request, however it arrived: spoken on the talk key, spoken after the name, or typed in the window.
-    func ask(_ text: String) {
+    /// One request, however it arrived: spoken after the shortcut, spoken after the name, or typed.
+    /// `inTurn`: said during a listening session, so it waits behind the task in hand. Anything typed replaces that task.
+    func ask(_ text: String, inTurn: Bool = false) {
         armedUntil = .distantPast
+        let stop = Pilot.isStop(text)
+        if !inTurn || stop { turn += 1 }
         // A new request replaces the one in hand, and "stop" only ends it.
         // (an AI app driving Glide over the socket shows as acting or waiting with nothing of Glide's own running)
-        if busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown) { pilot.cancel() }
-        if Pilot.isStop(text) {
+        if !inTurn || stop, busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown) { pilot.cancel() }
+        if stop {
             let pilot = pilot!
             work.async { pilot.forgetQuestion() }
             return flash("Stopped.")
@@ -345,24 +368,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             window?.orderOut(nil)
             if !(lastApp.map { !$0.isTerminated && $0.activate() } ?? false) { NSApp.deactivate() }
         }
-        asked = text
-        hud.question("")
-        show(.thinkingLocal, text)
+        let waits = inTurn && busy > 0, mine = turn
+        if !waits { begin(text) }
         let pilot = pilot!
         busy += 1
         work.asyncAfter(deadline: .now() + (back ? 0.4 : 0)) {
+            // Its turn has come. It shows and runs now, unless "stop" or a typed request arrived while it waited.
+            if waits, !DispatchQueue.main.sync(execute: { MainActor.assumeIsolated {
+                if mine == self.turn { self.begin(text) } else { self.busy -= 1 }
+                return mine == self.turn
+            } }) { return }
             let reply = pilot.handle(text)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.busy -= 1
-                if reply["status"] as? String == "ask_user", let question = reply["say"] as? String, self.config.wake { self.arm(question, for: 20) }
+                if reply["status"] as? String == "ask_user", let question = reply["say"] as? String, self.config.wake || self.hearing { self.arm(question, for: 20) }
             } }
         }
+    }
+
+    private func begin(_ text: String) {
+        asked = text
+        hud.question("")
+        show(.thinkingLocal, text)
     }
 
     lazy var bar: TypeBar = {
         let bar = TypeBar()
         bar.onSend = { [unowned self] text in
             self.log.write(["do": "heard", "by": "typing", "chars": text.count])
+            if self.recorder.isRecording { return self.learned(text) }  // the name of the task being taught
             self.ask(text)
         }
         return bar
@@ -386,8 +420,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     /// Opens the microphone to wait for the name, or closes it when that is switched off. Safe to call at any time.
     func wait() {
-        guard !listening else { return }  // the talk key has the microphone; its release calls this again
-        guard config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
+        guard hearing || config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
         do {
             try voice.startWaiting { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
             log.write(["do": "wake", "status": "waiting"])
@@ -411,32 +444,43 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     @objc func toggleWake() { setWake(!config.wake) }
 
-    func setTalkKey(_ name: String) {
-        config.talkKey = name
+    func setShortcut(_ chord: String) {
+        config.shortcut = chord
         save()
-        if !testCopy { armTalkKey() }
+        if !testCopy { armShortcut() }
     }
 
-    /// Something was just said near the microphone. It is turned into text on this Mac, and dropped unless it starts with the name.
+    /// Something was just said near the microphone. It is turned into text on this Mac. In the shortcut's session it is a request;
+    /// otherwise it is dropped unless it starts with the name.
     func heard(_ clip: [Float], _ rate: Double) {
-        let armed = Date() < armedUntil
-        guard config.wake else { return }
-        let busy = !(armed || shown == .idle)  // with a task, a question or a message: only "stop" gets through then
+        guard hearing || config.wake else { return }
+        let session = hearing, armed = Date() < armedUntil
+        let busy = !(armed || shown == .idle)  // with a task, a question or a message: by name, only "stop" gets through then
         Task {
             let text = ((try? await voice.transcribe(clip, rate: rate)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let request = text.isEmpty ? nil : armed ? text : Wake.command(in: text, name: config.wakeName)
+            let named = Wake.command(in: text, name: config.wakeName)
+            let request = text.isEmpty ? nil : named ?? (session || armed ? text : nil)
             // While the window is open the person is setting this up: show what was heard, so a name the speech model spells
             // another way can be seen and fixed, and count it in the log (its length, never its words).
             if window?.isVisible == true {
                 overheard = text
-                log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": request != nil])
+                log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
-            guard let request, !busy || Pilot.isStop(request) else { return }
-            log.write(["do": "heard", "by": "name", "chars": request.count])
-            if request.isEmpty { return arm("Yes?", for: 8) }
-            if recorder.isRecording { return learned(request) }
-            ask(request)
+            if let request { said(request, session: session, busy: busy) }
         }
+    }
+
+    /// A request that was spoken. In a session it waits its turn behind the task in hand; by name, only "stop" interrupts one.
+    func said(_ request: String, session: Bool, busy: Bool = false) {
+        guard session ? hearing : !busy || Pilot.isStop(request) else { return }  // a session that ended meanwhile hears nothing more
+        log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
+        if request.isEmpty { return arm("Yes?", for: 8) }
+        if recorder.isRecording { return learned(request) }
+        if session {
+            bar.orderOut(nil)  // it was said, so the keyboard goes back to the app in front
+            quietEnds()
+        }
+        ask(request, inTurn: session)
     }
 
     /// Shows that the next thing said is taken as the request, with no name needed.
@@ -465,7 +509,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func hide(after seconds: Double) {
         let tag = changes
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
-            if changes == tag { set(.idle) }
+            if changes == tag { rest() }
         }
     }
 
@@ -489,7 +533,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             if shown == .idle { set(.waiting) }  // something must be on screen to show the reason on
             set(.stopped)
         case .idle:
-            if text.isEmpty { return set(.idle) }
+            if text.isEmpty { return rest() }
             hud.question(asked)  // the answer reads apart from what was asked
             if shown == .idle { set(.acting) }
             hide(after: max(hud.readTime, arrowUntil.timeIntervalSinceNow))  // long enough to read the last line, or a whole written answer
@@ -528,60 +572,60 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         return r.yes
     }
 
-    // MARK: voice
+    // MARK: the shortcut
 
-    /// The talk key only hears key presses once Accessibility is on, and a listener made before that stays deaf.
-    /// So while it is off, look again every two seconds and make a fresh listener the moment it is turned on.
-    func armTalkKey() {
-        holdKey = HoldKey(key: config.talkKey, onDown: { [unowned self] in self.talkDown() }, onUp: { [unowned self] in self.talkUp() },
-                          onTap: { [unowned self] in self.openBar() })
-        if AXIsProcessTrusted() { return }
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [unowned self] timer in
-            guard AXIsProcessTrusted() else { return }
-            timer.invalidate()
-            MainActor.assumeIsolated { self.armTalkKey() }
+    /// Takes the shortcut from the system. A change of keys lets go of the old ones first.
+    func armShortcut() {
+        hotkey = nil
+        hotkey = Hotkey(config.shortcut) { [unowned self] in MainActor.assumeIsolated { self.call() } }
+        if hotkey == nil { log.write(["do": "shortcut", "status": "refused", "keys": config.shortcut]) }
+    }
+
+    /// The shortcut was pressed. The bar comes up for typing and Glide listens: every thing said is a request,
+    /// until the shortcut is pressed again.
+    @objc func call() {
+        presses += 1
+        if hearing { return hangUp("Stopped listening.") }
+        if bar.isVisible { return bar.orderOut(nil) }
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if mic == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }  // the person just called Glide, so this is the moment to ask
+        hearing = testCopy || (voiceReady && mic == .authorized)  // a test copy holds a session without a microphone
+        if hearing { wait() }
+        if hearing, !testCopy, !voice.waiting.running { hearing = false }  // this Mac has no microphone to open
+        log.write(["do": "listening", "on": hearing, "voice": voiceReady, "microphone": mic == .authorized])
+        bar.open(hint: hearing ? "Listening. Say it, or type it" : "Type what you want done")
+        guard hearing else { return }
+        rest()
+        quietEnds()
+    }
+
+    func hangUp(_ line: String) {
+        hearing = false
+        bar.orderOut(nil)
+        wait()  // closes the microphone, unless the name is still being waited for
+        log.write(["do": "listening", "on": false])
+        guard busy == 0 else { return }  // a task still running keeps the overlay: it only stops being listened to
+        shown = .idle
+        flash(line)
+    }
+
+    /// A session nobody speaks in for three minutes ends itself: a microphone that acts on what it hears is not left on by accident.
+    func quietEnds() {
+        spoken += 1
+        let mine = spoken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [self] in
+            guard hearing, spoken == mine else { return }
+            if busy > 0 { quietEnds() } else { hangUp("Stopped listening after three quiet minutes.") }
         }
     }
 
-    func talkDown() {
-        // every way the talk key can fail leaves a line in the log, so "nothing happened" can be explained afterwards
-        func refuse(_ why: String, _ line: String) {
-            log.write(["do": "heard", "status": why])
-            flash(line)
-        }
-        guard voiceReady else { return refuse("loading", "Voice is still loading.") }
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: break
-        case .notDetermined: return AVCaptureDevice.requestAccess(for: .audio) { _ in }  // the person pressed the talk key, so this is the moment to ask
-        default: return refuse("microphone off", "The microphone is off for Glide. Turn it on from the menu bar icon.")
-        }
-        voice.stopSpeaking()
-        do { try voice.startListening() } catch { return refuse("no microphone: \(error)", "No microphone was found. Pick one in System Settings, Sound, Input.") }
-        listening = true
-        changes += 1
+    /// What the overlay falls back to: nothing, or in a session the small "Listening" pill, so an open microphone is never unmarked.
+    func rest() {
+        guard hearing else { return set(.idle) }
+        hud.question("")
         hud.steps([], done: 0)
-        hud.text(recorder.isRecording ? "Say what to call this task" : "Listening")
+        hud.text("Listening")
         set(.listening)
-    }
-
-    func talkUp() {
-        guard listening else { return }
-        listening = false
-        Task {
-            let text = ((try? await voice.stopListening()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let heard = voice.heard
-            wait()  // the talk key had the microphone; go back to waiting for the name
-            log.write(["do": "heard", "seconds": (heard.seconds * 10).rounded() / 10, "peak": (Double(heard.peak) * 1000).rounded() / 1000, "chars": text.count])
-            if text.isEmpty {
-                set(.idle)
-                // peak under 0.01 is a microphone that sent silence, not speech that was misheard
-                return flash(heard.peak < 0.01 ? "The microphone sent no sound. Check System Settings, Sound, Input."
-                    : heard.seconds < 1 ? "That was too short. Keep \(HoldKey.label(config.talkKey)) held while you speak."
-                    : "I did not catch that. Hold \(HoldKey.label(config.talkKey)), speak, then let go.")
-            }
-            if recorder.isRecording { return learned(text) }
-            ask(text)
-        }
     }
 
     // MARK: teaching
@@ -589,13 +633,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     @objc func teach() {
         if recorder.isRecording {
             _ = recorder.stop(spoken: "")
-            return set(.idle)
+            return rest()
         }
         guard AXIsProcessTrusted() else { return allowAccessibility() }
         recorder.start()
         changes += 1
         hud.steps([], done: 0)
-        hud.text("Watching. Do the task, then hold \(HoldKey.label(config.talkKey)) and say its name.")
+        hud.text("Watching. Do the task, then press \(Hotkey.label(config.shortcut)) and say its name.")
         set(.waiting)
     }
 
@@ -620,7 +664,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         }
         add("Type a request", #selector(openBar))
         add("Open Glide", #selector(openGlide))
-        add("Tap \(HoldKey.label(config.talkKey)) to type, hold it to speak")
+        add((hearing ? "Stop listening" : "Talk to Glide") + ": \(Hotkey.label(config.shortcut))", #selector(call))
         add("Listen for \"\(config.wakeName)\"", #selector(toggleWake), checked: config.wake)
         menu.addItem(.separator())
 

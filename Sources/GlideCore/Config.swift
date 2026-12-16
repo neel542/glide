@@ -23,8 +23,8 @@ public struct Config: Codable {
     /// Keep the microphone open and act when a request starts with the name below. Off until the person turns it on.
     public var wake = false
     public var wakeName = "Jarvis"
-    /// The key held to talk: Right Option, Right Command or Right Control.
-    public var talkKey = "Right Option"
+    /// The two keys that call Glide from any app: it listens and its type bar opens. Written as Glide's own key steps are.
+    public var shortcut = "option+7"
     public var localURL = "http://localhost:1234"
     public var plannerModel = "qwen4-abliterated"
     public var grounderModel = "holo-3.1-0.8b"
