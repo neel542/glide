@@ -13,6 +13,7 @@ extension HUDState {
 }
 
 /// Every HUD visual as plain Core Animation layers, so one tree runs live and renders offscreen for previews.
+/// The pointer, click, typing, annotation and finish effects are in Effects.swift.
 @MainActor final class Stage {
     let root = CALayer()
     var topInset: CGFloat = 34
@@ -20,18 +21,28 @@ extension HUDState {
 
     private let glow = CALayer(), line = CAShapeLayer(), bloom = CAShapeLayer()
     private let arms = [CAShapeLayer(), CAShapeLayer()]
-    private let pill = CALayer(), orb = CALayer(), core = CAShapeLayer()
+    private let orbit = CALayer()  // two comets running round the screen edge while Glide acts
+    private let comets = (0..<6).map { _ in CAShapeLayer() }
+    let pill = CALayer(), orb = CALayer()
+    private let core = CAShapeLayer(), check = CAShapeLayer()
     private let arcs = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
-    private let title = CATextLayer(), list = CALayer()
-    private let cursor = CALayer(), ring = CAShapeLayer(), dot = CAShapeLayer()
-    private let tagBox = CALayer(), tag = CATextLayer()
-    private var color = HUDState.listening.tint
-    private var text = "", steps: [String] = [], done = 0
-    private var scale: CGFloat = 2
+    private let arcAlpha: [Float] = [1, 0.75, 0.5]
+    private let waves = [CAShapeLayer(), CAShapeLayer()]  // sound rings while listening
+    private let ask = CATextLayer(), title = CATextLayer(), list = CALayer()
+    let marks = CALayer()  // short-lived click, typing, arrow and confetti layers, under the pointer
+    let pointer = CALayer(), body = CALayer(), shade = CAShapeLayer(), arrow = CAShapeLayer(), beam = CAShapeLayer()
+    let tagBox = CALayer(), tag = CATextLayer()
+    var field: CALayer?  // the typing look, while Glide types into a field
+    private(set) var color = HUDState.listening.tint
+    private var text = "", question = "", steps: [String] = [], done = 0
+    private(set) var scale: CGFloat = 2
     private let titleFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    private let askFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
     private let stepFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    private let tagFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    private let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
+    let tagFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
+    // the tag and labels float over any app with no blur under them, so they are nearly opaque
+    let glass = NSColor(srgbRed: 0.05, green: 0.07, blue: 0.09, alpha: 0.92).cgColor
 
     init(pillFill: CGColor) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -39,7 +50,16 @@ extension HUDState {
         root.addSublayer(glow)
         for l in [bloom, line] { glow.addSublayer(l); l.fillColor = nil; l.shadowOffset = .zero; l.shadowOpacity = 1 }
         line.lineWidth = 1.5; line.shadowRadius = 3
-        bloom.lineWidth = 4; bloom.shadowRadius = 28; bloom.opacity = 0.8
+        // the bloom draws nothing itself: its shadow, cast from a wide band along the edge, is a soft glow about 50 pt deep
+        // (a thin line blurred that far spread to almost nothing, which is why the glow used to be hard to see)
+        bloom.shadowRadius = 18; bloom.shadowOpacity = 0.85
+        root.addSublayer(orbit)
+        orbit.opacity = 0
+        for (i, c) in comets.enumerated() {
+            orbit.addSublayer(c)
+            c.fillColor = nil; c.lineCap = .round; c.strokeStart = 0; c.strokeEnd = 0
+            c.lineWidth = [24, 12, 4][i % 3]; c.opacity = [0.16, 0.4, 1][i % 3]
+        }
         for a in arms {
             root.addSublayer(a)
             a.fillColor = nil; a.lineWidth = 2.5; a.lineCap = .round; a.strokeEnd = 0
@@ -52,47 +72,51 @@ extension HUDState {
         pill.cornerRadius = 22 // circular curve keeps the 44 pt orb-only state a true circle
         pill.shadowColor = NSColor.black.cgColor; pill.shadowOpacity = 0.28
         pill.shadowRadius = 14; pill.shadowOffset = CGSize(width: 0, height: -4)
-        pill.addSublayer(orb); pill.addSublayer(title); pill.addSublayer(list)
+        for l in [orb, ask, title, list] { pill.addSublayer(l) }
 
         orb.bounds = CGRect(x: 0, y: 0, width: 28, height: 28)
         let c = CGPoint(x: 14, y: 14)
-        // radius, start angle, segments (sweep each), width, alpha: three thin rings, innermost brightest
-        let specs: [(CGFloat, CGFloat, [CGFloat], CGFloat, Float)] = [
-            (6, 0.3, [1.55 * .pi], 1.3, 1), (9.5, 2.2, [1.05 * .pi], 1, 0.75), (12.5, 1.0, [0.45 * .pi, 0.45 * .pi], 0.8, 0.5),
+        // radius, start angle, segments (sweep each), width: three thin rings, innermost brightest
+        let specs: [(CGFloat, CGFloat, [CGFloat], CGFloat)] = [
+            (6, 0.3, [1.55 * .pi], 1.3), (9.5, 2.2, [1.05 * .pi], 1), (12.5, 1.0, [0.45 * .pi, 0.45 * .pi], 0.8),
         ]
-        for (arc, s) in zip(arcs, specs) {
+        for (i, (arc, s)) in zip(arcs, specs).enumerated() {
             let p = CGMutablePath()
             let gap = (2 * .pi) / CGFloat(s.2.count)
-            for (i, sweep) in s.2.enumerated() {
-                let a0 = s.1 + gap * CGFloat(i)
+            for (j, sweep) in s.2.enumerated() {
+                let a0 = s.1 + gap * CGFloat(j)
                 p.move(to: CGPoint(x: c.x + s.0 * cos(a0), y: c.y + s.0 * sin(a0)))
                 p.addArc(center: c, radius: s.0, startAngle: a0, endAngle: a0 + sweep, clockwise: false)
             }
             arc.frame = orb.bounds; arc.path = p; arc.fillColor = nil
-            arc.lineWidth = s.3; arc.lineCap = .round; arc.opacity = s.4
+            arc.lineWidth = s.3; arc.lineCap = .round; arc.opacity = arcAlpha[i]
             orb.addSublayer(arc)
+        }
+        for w in waves {
+            w.frame = orb.bounds; w.fillColor = nil; w.lineWidth = 1.2; w.opacity = 0
+            w.path = CGPath(ellipseIn: CGRect(x: 8, y: 8, width: 12, height: 12), transform: nil)
+            orb.addSublayer(w)
         }
         core.frame = orb.bounds
         core.path = CGPath(ellipseIn: CGRect(x: 11.4, y: 11.4, width: 5.2, height: 5.2), transform: nil)
         core.shadowOpacity = 1; core.shadowRadius = 4; core.shadowOffset = .zero
         orb.addSublayer(core)
+        let tick = CGMutablePath()
+        tick.move(to: CGPoint(x: 8, y: 14.5)); tick.addLine(to: CGPoint(x: 12.2, y: 10.2)); tick.addLine(to: CGPoint(x: 20, y: 18.5))
+        check.frame = orb.bounds; check.path = tick; check.fillColor = nil
+        check.lineWidth = 2.4; check.lineCap = .round; check.lineJoin = .round; check.strokeEnd = 0
+        check.shadowOpacity = 0.9; check.shadowRadius = 4; check.shadowOffset = .zero
+        orb.addSublayer(check)
 
+        ask.font = askFont; ask.fontSize = askFont.pointSize
+        ask.foregroundColor = NSColor(white: 1, alpha: 0.5).cgColor
+        ask.truncationMode = .end
         title.font = titleFont; title.fontSize = titleFont.pointSize
         title.foregroundColor = NSColor(white: 1, alpha: 0.95).cgColor
         title.truncationMode = .end
         title.isWrapped = true  // a written answer takes the lines it needs
-
-        root.addSublayer(cursor)
-        cursor.bounds = CGRect(x: 0, y: 0, width: 24, height: 24); cursor.opacity = 0
-        ring.path = CGPath(ellipseIn: CGRect(x: 3, y: 3, width: 18, height: 18), transform: nil); ring.lineWidth = 1.5
-        dot.path = CGPath(ellipseIn: CGRect(x: 9.5, y: 9.5, width: 5, height: 5), transform: nil)
-        for l in [ring, dot] { l.frame = cursor.bounds; cursor.addSublayer(l) }
-        cursor.shadowOpacity = 0.9; cursor.shadowRadius = 6; cursor.shadowOffset = .zero
-        cursor.addSublayer(tagBox); tagBox.addSublayer(tag)
-        tagBox.backgroundColor = pillFill; tagBox.cornerRadius = 9; tagBox.cornerCurve = .continuous
-        tagBox.borderWidth = 0.5
-        tag.font = tagFont; tag.fontSize = tagFont.pointSize
-        tag.foregroundColor = NSColor(white: 1, alpha: 0.92).cgColor
+        title.contentsGravity = .topLeft  // while the pill grows the text stays put instead of stretching
+        makePointer()
         CATransaction.commit()
         recolor()
     }
@@ -103,13 +127,13 @@ extension HUDState {
         self.scale = scale
         CATransaction.begin(); CATransaction.setDisableActions(true)
         root.frame = CGRect(origin: .zero, size: size)
-        for t in [title, tag] { t.contentsScale = scale }
+        for t in [ask, title, tag] { t.contentsScale = scale }
         let r = root.bounds.insetBy(dx: 1, dy: 1), k: CGFloat = 12 // close to the rounded corners of Mac displays
         let loop = CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil)
-        for l in [line, bloom] {
-            l.frame = root.bounds; l.path = loop
-            l.shadowPath = loop.copy(strokingWithWidth: l.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        }
+        line.frame = root.bounds; line.path = loop
+        line.shadowPath = loop.copy(strokingWithWidth: line.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        bloom.frame = root.bounds
+        bloom.shadowPath = loop.copy(strokingWithWidth: 30, lineCap: .round, lineJoin: .round, miterLimit: 1)
         // two highlight arms run from top centre (where the pill sits) down each side and meet at bottom centre
         for (a, x) in zip(arms, [r.maxX, r.minX]) {
             let p = CGMutablePath()
@@ -119,11 +143,23 @@ extension HUDState {
             p.addLine(to: CGPoint(x: r.midX, y: r.minY))
             a.frame = root.bounds; a.path = p
         }
+        // the comets run just inside the edge, on its loop drawn twice, so a tail can cross the loop's start without a gap
+        let e = root.bounds.insetBy(dx: 3, dy: 3), lap = CGMutablePath()
+        lap.move(to: CGPoint(x: e.midX, y: e.maxY))
+        for (a, b) in [((e.maxX, e.maxY), (e.maxX, e.minY)), ((e.maxX, e.minY), (e.minX, e.minY)),
+                       ((e.minX, e.minY), (e.minX, e.maxY)), ((e.minX, e.maxY), (e.maxX, e.maxY))] {
+            lap.addArc(tangent1End: CGPoint(x: a.0, y: a.1), tangent2End: CGPoint(x: b.0, y: b.1), radius: k - 2)
+        }
+        lap.closeSubpath()
+        let twice = CGMutablePath(); twice.addPath(lap); twice.addPath(lap)
+        orbit.frame = root.bounds
+        for c in comets { c.frame = root.bounds; c.path = twice }
+        marks.frame = root.bounds
         CATransaction.commit()
         layoutPill(duration: 0)
     }
 
-    private func measure(_ s: String, _ f: NSFont) -> CGFloat {
+    func measure(_ s: String, _ f: NSFont) -> CGFloat {
         ceil((s as NSString).size(withAttributes: [.font: f]).width)
     }
 
@@ -134,19 +170,27 @@ extension HUDState {
         return steps.indices.dropFirst(lo).prefix(5).map { ($0 < done ? 0 : $0 == done ? 1 : 2, steps[$0]) }
     }
 
+    private var lineHeight: CGFloat { ceil(titleFont.ascender - titleFont.descender + titleFont.leading) }
+
+    /// Height of the title text at this width: one line up to eight.
+    private func textHeight(width: CGFloat) -> CGFloat {
+        let box = (text as NSString).boundingRect(with: CGSize(width: width, height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: titleFont])
+        return min(max(18, ceil(box.height) + 1), 8 * lineHeight + 1)
+    }
+
     private func layoutPill(duration: Double) {
         let rs = rows()
         var w: CGFloat = 44, h: CGFloat = 44
-        var th: CGFloat = 18  // how tall the text is: one line, or up to eight when an answer wraps
-        if !text.isEmpty || !rs.isEmpty {
-            let tw = max(measure(text, titleFont), rs.map { 18 + measure($0.1, stepFont) }.max() ?? 0)
+        var th: CGFloat = 18
+        let qh: CGFloat = question.isEmpty ? 0 : 17  // the question, small and dim, above the answer
+        if !text.isEmpty || !rs.isEmpty || qh > 0 {
+            let tw = max(measure(text, titleFont), measure(question, askFont), rs.map { 18 + measure($0.1, stepFont) }.max() ?? 0)
             w = min(max(tw + 44 + 20, 200), 560)
-            let box = (text as NSString).boundingRect(with: CGSize(width: w - 64, height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: titleFont])
-            th = min(max(18, ceil(box.height) + 1), 8 * 18)
-            h += th - 18
-            if !rs.isEmpty { h += CGFloat(rs.count) * 18 + 6 }
+            th = textHeight(width: w - 64)
+            h = 26 + qh + th + (rs.isEmpty ? 0 : CGFloat(rs.count) * 18 + 6)
         }
         let f = CGRect(x: ((root.bounds.width - w) / 2).rounded(), y: root.bounds.height - topInset - h, width: w, height: h)
+        let below = h - 13 - qh - th  // where the title ends and the steps begin
 
         CATransaction.begin()
         CATransaction.setDisableActions(duration == 0)
@@ -154,12 +198,15 @@ extension HUDState {
         pill.frame = f
         pill.shadowPath = CGPath(roundedRect: pill.bounds, cornerWidth: 22, cornerHeight: 22, transform: nil)
         orb.position = CGPoint(x: 22, y: h - 22)
-        title.frame = CGRect(x: 44, y: h - 13 - th, width: w - 64, height: th)
+        ask.frame = CGRect(x: 44, y: h - 12 - 15, width: w - 64, height: 15)
+        ask.string = question
+        title.frame = CGRect(x: 44, y: below, width: w - 64, height: th)
         title.string = text
-        list.frame = CGRect(x: 44, y: 0, width: w - 64, height: h - 22 - th)
+        title.mask?.frame = title.bounds
+        list.frame = CGRect(x: 44, y: 0, width: w - 64, height: below)
         list.sublayers = nil
         for (i, r) in rs.enumerated() {
-            let y = h - 22 - th - CGFloat(i + 1) * 18
+            let y = below - 9 - CGFloat(i + 1) * 18
             let icon = CAShapeLayer()
             icon.frame = CGRect(x: 0, y: y + 4, width: 10, height: 10)
             switch r.0 {
@@ -193,7 +240,34 @@ extension HUDState {
     /// Seconds the text needs to be read: 2.5 for a word or two, up to 15 for a long answer.
     var readTime: Double { max(2.5, min(15, Double(text.count) / 14)) }
 
-    func set(text: String, animated: Bool) { self.text = text; layoutPill(duration: animated ? 0.2 : 0) }
+    func set(text new: String, animated: Bool) {
+        let changed = new != text
+        text = new
+        layoutPill(duration: animated ? 0.2 : 0)
+        title.mask = nil
+        guard animated, changed, !new.isEmpty else { return }
+        // new words rise into place; a long answer is also uncovered top to bottom, like it is being written
+        let rise = CABasicAnimation(keyPath: "transform.translation.y"); rise.fromValue = -5; rise.toValue = 0
+        let show = CABasicAnimation(keyPath: "opacity"); show.fromValue = 0; show.toValue = 1
+        let g = CAAnimationGroup(); g.animations = [rise, show]; g.duration = 0.2; g.timingFunction = ease
+        title.add(g, forKey: "reveal")
+        let lines = Int((title.bounds.height / lineHeight).rounded())
+        guard lines > 1 else { return }
+        let wipe = CAGradientLayer()
+        wipe.frame = title.bounds
+        wipe.colors = [NSColor.black.cgColor, NSColor.clear.cgColor]
+        wipe.startPoint = CGPoint(x: 0.5, y: 1); wipe.endPoint = CGPoint(x: 0.5, y: 0)  // top to bottom
+        wipe.locations = [1, 1.15]  // at rest everything shows
+        let down = CABasicAnimation(keyPath: "locations")
+        down.fromValue = [-0.15, 0]; down.toValue = [1, 1.15]
+        down.duration = 0.1 + 0.045 * Double(lines)
+        down.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        wipe.add(down, forKey: "wipe")
+        title.mask = wipe
+    }
+
+    /// The request, shown small above the answer so question and answer read apart. Empty removes it.
+    func set(question new: String, animated: Bool) { question = new; layoutPill(duration: animated ? 0.2 : 0) }
 
     func set(steps: [String], done: Int, animated: Bool) {
         self.steps = steps; self.done = max(0, done); layoutPill(duration: animated ? 0.2 : 0)
@@ -201,13 +275,17 @@ extension HUDState {
 
     private func recolor() {
         let c = color.cgColor
-        for l in [line, bloom] { l.strokeColor = c; l.shadowColor = c }
-        for a in arcs { a.strokeColor = c }
+        line.strokeColor = c
+        for l in [line, bloom] { l.shadowColor = c }
+        let bright = (color.blended(withFraction: 0.65, of: .white) ?? color).cgColor
+        for (i, l) in comets.enumerated() { l.strokeColor = i % 3 == 2 ? bright : c }
+        for a in arcs + waves { a.strokeColor = c }
         core.fillColor = c; core.shadowColor = c
+        check.strokeColor = c; check.shadowColor = c
         pill.borderWidth = 0.5; pill.borderColor = color.withAlphaComponent(0.4).cgColor
-        ring.strokeColor = c; ring.fillColor = color.withAlphaComponent(0.14).cgColor
-        dot.fillColor = c; cursor.shadowColor = c
-        tagBox.borderColor = color.withAlphaComponent(0.4).cgColor
+        arrow.fillColor = c; arrow.shadowColor = c
+        beam.fillColor = c; beam.shadowColor = c
+        tagBox.borderColor = color.withAlphaComponent(0.55).cgColor
     }
 
     // MARK: state
@@ -222,9 +300,83 @@ extension HUDState {
         CATransaction.commit()
         layoutPill(duration: 0) // step icons carry the colour
         if activate { fade(root, to: 1, duration: 0.2) }
+        if state != .acting { endTyping(reduce: reduce) }
+        motion(state, reduce: reduce)
         if state == .stopped { return flash() }
-        guard activate, !reduce else { return }
-        let now = CACurrentMediaTime()
+        if activate, !reduce { sweep() }
+    }
+
+    /// Each state moves differently, so it reads at a glance without the colour or the words:
+    /// listening rings out from the orb and swells with the voice, thinking spins and breathes slowly,
+    /// acting sends two comets round the screen edge, waiting pulses like a call for attention.
+    private func motion(_ state: HUDState, reduce: Bool) {
+        calm(glow, "breathe"); calm(core, "pulse")
+        CATransaction.begin(); CATransaction.setAnimationDuration(0.35)
+        orbit.opacity = state == .acting && !reduce ? 1 : 0
+        for (a, alpha) in zip(arcs, arcAlpha) { a.opacity = state == .listening ? 0 : alpha }
+        core.opacity = 1; check.opacity = 0
+        CATransaction.commit()
+        let listening = state == .listening && !reduce
+        for (i, w) in waves.enumerated() {
+            guard listening else { w.removeAllAnimations(); continue }
+            guard w.animation(forKey: "ring") == nil else { continue }
+            let grow = CABasicAnimation(keyPath: "transform.scale"); grow.fromValue = 0.6; grow.toValue = 2.2
+            let dim = CABasicAnimation(keyPath: "opacity"); dim.fromValue = 0.9; dim.toValue = 0
+            let g = CAAnimationGroup(); g.animations = [grow, dim]; g.duration = 1.4; g.repeatCount = .infinity
+            g.timingFunction = CAMediaTimingFunction(name: .easeOut); g.timeOffset = Double(i) * 0.7
+            w.add(g, forKey: "ring")
+        }
+        let spinning = [.thinkingLocal, .thinkingClaude, .acting].contains(state) && !reduce
+        for (arc, period) in zip(arcs, [2.8, -4.6, 9.0]) {
+            guard spinning else { arc.removeAnimation(forKey: "spin"); continue }
+            guard arc.animation(forKey: "spin") == nil else { continue }
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.byValue = period > 0 ? -2 * Double.pi : 2 * Double.pi
+            spin.duration = abs(period); spin.repeatCount = .infinity
+            arc.add(spin, forKey: "spin")
+        }
+        if state == .acting, !reduce, comets[0].animation(forKey: "run") == nil {
+            for (i, c) in comets.enumerated() {
+                let lag = [0.11, 0.055, 0.022][i % 3]  // tail length as a share of one lap: wide and faint, then narrow and bright
+                let s = CABasicAnimation(keyPath: "strokeStart"); s.fromValue = (1 - lag) / 2; s.toValue = (2 - lag) / 2
+                let e = CABasicAnimation(keyPath: "strokeEnd"); e.fromValue = 0.5; e.toValue = 1
+                let g = CAAnimationGroup(); g.animations = [s, e]; g.duration = 3.6; g.repeatCount = .infinity
+                g.timeOffset = i < 3 ? 0 : 1.8  // the second comet starts half a lap away, at the bottom
+                c.add(g, forKey: "run")
+            }
+        }
+        guard !reduce else { return }
+        let breath: (low: Float, period: Double)? = switch state {
+        case .thinkingLocal, .thinkingClaude: (0.5, 2.4)
+        case .waiting: (0.3, 0.9)
+        default: nil
+        }
+        if let breath {
+            let breathe = CABasicAnimation(keyPath: "opacity")
+            breathe.fromValue = 1; breathe.toValue = breath.low; breathe.duration = breath.period
+            breathe.autoreverses = true; breathe.repeatCount = .infinity
+            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            glow.add(breathe, forKey: "breathe")
+        }
+        if state != .listening {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1; pulse.toValue = 0.45; pulse.duration = state == .waiting ? 0.9 : 1.2
+            pulse.autoreverses = true; pulse.repeatCount = .infinity
+            core.add(pulse, forKey: "pulse")
+        }
+    }
+
+    /// Takes a looping animation off without a jump: the layer eases back to its resting value.
+    private func calm(_ l: CALayer, _ key: String) {
+        guard l.animation(forKey: key) != nil else { return }
+        let now = l.presentation()?.opacity ?? l.opacity
+        l.removeAnimation(forKey: key)
+        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = now; a.duration = 0.3
+        l.add(a, forKey: "calm")
+    }
+
+    /// Two bright arms run from the pill down both sides of the screen and meet at the bottom.
+    private func sweep() {
         for a in arms {
             let end = CABasicAnimation(keyPath: "strokeEnd"); end.fromValue = 0; end.toValue = 1; end.duration = 0.4
             let start = CABasicAnimation(keyPath: "strokeStart"); start.fromValue = 0; start.toValue = 1
@@ -235,22 +387,6 @@ extension HUDState {
             let g = CAAnimationGroup(); g.animations = [end, start, out]; g.duration = 0.52
             a.add(g, forKey: "sweep")
         }
-        let breathe = CABasicAnimation(keyPath: "opacity")
-        breathe.fromValue = 1; breathe.toValue = 0.55; breathe.duration = 2.4
-        breathe.autoreverses = true; breathe.repeatCount = .infinity
-        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        breathe.beginTime = now + 0.5; breathe.fillMode = .backwards
-        glow.add(breathe, forKey: "breathe")
-        for (arc, period) in zip(arcs, [2.8, -4.6, 9.0]) {
-            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-            spin.byValue = period > 0 ? -2 * Double.pi : 2 * Double.pi
-            spin.duration = abs(period); spin.repeatCount = .infinity
-            arc.add(spin, forKey: "spin")
-        }
-        let pulse = CABasicAnimation(keyPath: "opacity")
-        pulse.fromValue = 1; pulse.toValue = 0.5; pulse.duration = 1.2
-        pulse.autoreverses = true; pulse.repeatCount = .infinity
-        core.add(pulse, forKey: "pulse")
     }
 
     private func flash() {
@@ -260,10 +396,30 @@ extension HUDState {
         glow.add(k, forKey: "flash")
     }
 
+    /// A finished task: the orb's rings give way to a drawn check mark, the edge sweeps once and confetti falls from the orb.
+    func finish(reduce: Bool) {
+        endTyping(reduce: reduce)
+        for a in arcs { a.removeAnimation(forKey: "spin") }
+        CATransaction.begin(); CATransaction.setAnimationDuration(0.18)
+        for a in arcs + waves { a.opacity = 0 }
+        core.opacity = 0; orbit.opacity = 0; check.opacity = 1
+        CATransaction.commit()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        check.strokeEnd = 1
+        CATransaction.commit()
+        let draw = CABasicAnimation(keyPath: "strokeEnd"); draw.fromValue = 0; draw.toValue = 1
+        draw.duration = reduce ? 0 : 0.3; draw.timingFunction = ease
+        check.add(draw, forKey: "draw")
+        if reduce { return }
+        calm(glow, "breathe")
+        sweep()
+        confetti(from: CGPoint(x: pill.frame.minX + orb.position.x, y: pill.frame.minY + orb.position.y))
+    }
+
     func level(_ v: CGFloat) {
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.08); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
-        bloom.opacity = Float(0.8 + 0.2 * v); bloom.shadowRadius = 28 + 24 * v
+        bloom.opacity = Float(0.8 + 0.2 * v); bloom.shadowRadius = 18 + 16 * v
         core.setAffineTransform(CGAffineTransform(scaleX: 1 + 0.7 * v, y: 1 + 0.7 * v))
         CATransaction.commit()
     }
@@ -279,63 +435,14 @@ extension HUDState {
     /// Back to a blank, hidden tree once the window is gone.
     func reset() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for l in [glow, core, cursor] + arms + arcs { l.removeAllAnimations() }
-        root.opacity = 0; cursor.opacity = 0; bloom.opacity = 0.8; bloom.shadowRadius = 28; core.setAffineTransform(.identity)
-        text = ""; steps = []; done = 0
+        for l in [glow, core, check, pointer, body, arrow, shade, beam] + arms + arcs + waves + comets { l.removeAllAnimations() }
+        marks.sublayers = nil; field = nil
+        root.opacity = 0; pointer.opacity = 0; orbit.opacity = 0; check.opacity = 0; core.opacity = 1
+        arrow.opacity = 1; shade.opacity = 1; beam.opacity = 0
+        for (a, alpha) in zip(arcs, arcAlpha) { a.opacity = alpha }
+        bloom.opacity = 1; bloom.shadowRadius = 18; core.setAffineTransform(.identity)
+        text = ""; question = ""; steps = []; done = 0; title.mask = nil
         CATransaction.commit()
         layoutPill(duration: 0)
-    }
-
-    // MARK: agent cursor
-
-    func label(_ s: String) {
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        let w = measure(s, tagFont)
-        tagBox.isHidden = s.isEmpty
-        tagBox.frame = CGRect(x: 26, y: 3, width: w + 16, height: 18)
-        tag.frame = CGRect(x: 8, y: 1, width: w + 1, height: 16)
-        tag.string = s
-        CATransaction.commit()
-    }
-
-    /// p is in root-layer coordinates (bottom-left origin).
-    func point(to p: CGPoint, label s: String, reduce: Bool) {
-        label(s)
-        let wasHidden = cursor.opacity == 0
-        let from = cursor.presentation()?.position ?? cursor.position
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        cursor.position = p
-        CATransaction.commit()
-        if wasHidden || reduce {
-            let f = CABasicAnimation(keyPath: "opacity"); f.fromValue = 0; f.duration = 0.15
-            cursor.add(f, forKey: "fade")
-            fade(cursor, to: 1, duration: 0)
-            if reduce { return }
-        } else {
-            let s = CASpringAnimation(perceptualDuration: 0.1, bounce: 0.15)
-            s.keyPath = "position"; s.fromValue = NSValue(point: from); s.toValue = NSValue(point: p)
-            s.duration = s.settlingDuration
-            cursor.add(s, forKey: "glide")
-        }
-        let r = CAShapeLayer()
-        r.path = CGPath(ellipseIn: CGRect(x: -9, y: -9, width: 18, height: 18), transform: nil)
-        r.fillColor = nil; r.strokeColor = color.cgColor; r.lineWidth = 1.2; r.position = p; r.opacity = 0
-        root.insertSublayer(r, below: cursor)
-        let grow = CABasicAnimation(keyPath: "transform.scale"); grow.fromValue = 1; grow.toValue = 3.2
-        let dim = CABasicAnimation(keyPath: "opacity"); dim.fromValue = 0.8; dim.toValue = 0
-        let g = CAAnimationGroup(); g.animations = [grow, dim]; g.duration = 0.5; g.timingFunction = ease
-        g.beginTime = CACurrentMediaTime() + (wasHidden ? 0 : 0.1); g.fillMode = .backwards
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { r.removeFromSuperlayer() }
-        r.add(g, forKey: "ripple")
-        CATransaction.commit()
-    }
-
-    /// Static cursor placement for previews.
-    func showCursor(at p: CGPoint, label s: String) {
-        label(s)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        cursor.position = p; cursor.opacity = 1
-        CATransaction.commit()
     }
 }
