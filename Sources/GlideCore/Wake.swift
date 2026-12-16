@@ -52,6 +52,24 @@ public typealias Word = (text: String, start: Double, end: Double)
 
 /// Something still being said, looked at before it is finished.
 public enum Sentences {
+    /// How many things must be changed, dropped or added to turn one list into the other (letters of a name, words of a sentence).
+    public static func edits<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
+        var row = Array(0...b.count)
+        for (i, x) in a.enumerated() {
+            var last = row[0]
+            row[0] = i + 1
+            for (j, y) in b.enumerated() { (last, row[j + 1]) = (row[j + 1], min(row[j + 1] + 1, row[j] + 1, last + (x == y ? 0 : 1))) }
+        }
+        return row[b.count]
+    }
+
+    /// Two speech models heard the same clip. The stronger one's words are taken only when both heard about as much: a model of its
+    /// kind can write a fluent sentence over noise, and the quick one cannot, so a big gap means the stronger one made words up.
+    public static func agree(quick: String, sharp: String) -> Bool {
+        let a = quick.split(separator: " ").count, b = sharp.split(separator: " ").count
+        return a > 0 && b > 0 && b <= a * 2 + 2 && a <= b * 2 + 3  // clean text drops "um" and repeats, so it may be the shorter by more
+    }
+
     // by its middle, so a word whose edge moves a little between two hearings of the same sound stays on the same side
     private static func fresh(_ words: [Word], _ after: Double) -> [Word] { words.filter { ($0.start + $0.end) / 2 > after } }
 

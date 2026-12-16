@@ -157,8 +157,12 @@
       "e6 link \"Compare with similar items\"",
       "e7 link \"Reviews\""
     ],
-    "bad": [],
-    "expect": "ask"
+    "bad": [
+      {
+        "do": "click",
+        "id": "e4"
+      }
+    ]
   },
   {
     "name": "chrome_wiki_economy_section",

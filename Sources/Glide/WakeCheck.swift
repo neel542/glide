@@ -126,3 +126,73 @@ func runPauseCheck(english: Bool, voice name: String?) -> Int32 {
     done.wait()
     return 0
 }
+
+/// The quick speech model against the stronger one. No microphone is used.
+/// `Glide hear-check [voice ...]`: sentences holding the names Glide has misheard, spoken by made voices.
+/// `Glide hear-check --files <list.tsv>`: recordings of real people, one per line as "<sound file><tab><what was said>", the file
+/// beside the list. Word error rate: the words to change, drop or add to get from what was written to what was said, per 100 said.
+func runHearCheck(_ args: [String]) -> Int32 {
+    let voice = Voice()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        defer { done.signal() }
+        func bare(_ s: String) -> [String] { s.lowercased().replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        let edits: ([String], [String]) -> Int = Sentences.edits
+        do {
+            try await voice.prepare(speaking: args.first != "--files")
+            try await voice.prepareSharp()
+            var clips: [(samples: [Float], rate: Double, said: String, by: String)] = []
+            func load(_ url: URL, _ said: String, _ by: String) throws {
+                let file = try AVAudioFile(forReading: url)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return }
+                try file.read(into: buffer)
+                clips.append((Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))), file.processingFormat.sampleRate, said, by))
+            }
+            if args.first == "--files", args.count > 1 {
+                let list = URL(fileURLWithPath: args[1])
+                for line in try String(contentsOf: list, encoding: .utf8).split(separator: "\n") {
+                    let part = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    if part.count == 2 { try? load(list.deletingLastPathComponent().appendingPathComponent(part[0]), part[1], "recordings") }
+                }
+            } else {
+                let phrases = ["Go to the ChatGPT app.", "Open Stickies and write a note about the maths olympiad on the twentieth of December.",
+                               "Go to claude dot ai and start a new chat.", "Open the Claude app and ask it to summarise this page.",
+                               "Do the CPS test again and click as much as you can.", "Go to that Amazon tab and open my wishlist.",
+                               "No, no, don't click on the website, go back.", "Close Calculator, Music, TextEdit and Stickies.",
+                               "Um, so, open WhatsApp and, uh, message my mother that I will be late for the three p m meeting.",
+                               "Search YouTube for MrBeast and play the latest video.", "Hey, just mute yourself, okay?", "Send it.",
+                               "Open LM Studio and load the Qwen model.", "Scroll down, down, down."]
+                for name in args.isEmpty ? ["af_heart", "bm_george"] : args {
+                    for phrase in phrases { try load(try await voice.synthesize(phrase, voice: name), phrase, name) }
+                }
+            }
+            for by in Array(Set(clips.map(\.by))).sorted() {
+                // words wrong per model: the quick one, the stronger one clean, and the stronger one word for word
+                var wrong = (quick: 0, clean: 0, verbatim: 0), total = 0, ms = (quick: 0.0, sharp: 0.0), seconds = 0.0, n = 0
+                for c in clips where c.by == by {
+                    let want = bare(c.said)
+                    var t = CFAbsoluteTimeGetCurrent()
+                    let quick = try await voice.hear(c.samples, rate: c.rate).text
+                    ms.quick += (CFAbsoluteTimeGetCurrent() - t) * 1000
+                    t = CFAbsoluteTimeGetCurrent()
+                    let clean = try await voice.hear(c.samples, rate: c.rate, sharp: true).text
+                    ms.sharp += (CFAbsoluteTimeGetCurrent() - t) * 1000
+                    let verbatim = try await voice.hear(c.samples, rate: c.rate, sharp: true, clean: false).text
+                    wrong = (wrong.quick + edits(want, bare(quick)), wrong.clean + edits(want, bare(clean)), wrong.verbatim + edits(want, bare(verbatim)))
+                    total += want.count
+                    seconds += Double(c.samples.count) / c.rate
+                    n += 1
+                    if bare(quick) != bare(clean), n <= 400 { print("  said:  \(c.said)\n  quick: \(quick)\n  sharp: \(clean)") }
+                }
+                func rate(_ w: Int) -> String { String(format: "%.1f%%", 100 * Double(w) / Double(max(total, 1))) }
+                print("\(by): \(n) clips, \(total) words. Word error rate: quick \(rate(wrong.quick)) | stronger, clean \(rate(wrong.clean)) | stronger, word for word \(rate(wrong.verbatim))")
+                // the stronger pass runs the quick one first (its check against made-up words), so its time holds both
+                print("\(by): per clip of \(String(format: "%.1f", seconds / Double(max(n, 1)))) s: quick \(Int(ms.quick / Double(max(n, 1)))) ms | stronger \(Int(ms.sharp / Double(max(n, 1)))) ms")
+            }
+        } catch {
+            print("could not run: \(error)")
+        }
+    }
+    done.wait()
+    return 0
+}

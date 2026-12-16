@@ -17,8 +17,11 @@ public struct Ask {
         if why.contains("send the message") { return "send" }
         if why.contains("runs what") { return "run" }
         if what.hasPrefix("Type") || what.hasPrefix("Paste") { return "type" }  // the words being typed are not what the step does
+        if what.hasPrefix("Open") { return "open" }  // a link is opened, whatever words its address holds: paypal.com is not "pay"
         let t = what.lowercased()
-        return ["send", "submit", "delete", "remove", "erase", "discard", "pay", "buy", "order", "post", "publish", "open"].first { t.contains($0) } ?? "do"
+        return ["send", "submit", "delete", "remove", "erase", "discard", "post", "publish"].first {
+            t.range(of: "\\b\($0)(s|d|ed|ing)?\\b", options: .regularExpression) != nil
+        } ?? "do"
     }
 }
 
@@ -109,6 +112,7 @@ public final class Agent {
     private var since = CFAbsoluteTimeGetCurrent()
     private var lastMoves: [[Int32]] = []  // what Accessibility answered when windows were last tiled
     private var fullScreenLeft: [AXUIElement] = []  // the browser windows that tiling took out of full screen
+    private var spot: (id: String, at: CGPoint)?  // where the last click on a listed thing landed, until the screen is read again
     private var moved = false  // a step just opened an app or a link, so the screen that was read is no longer the one in front
     private var movedSite: String?
     private var picture: Data?  // what a "look" step saw, for the next plan only
@@ -143,10 +147,15 @@ public final class Agent {
     private var chained = false, rushing = false
     private var lastFast = 0.0
     /// The pause between the clicks of a burst. Measured on this Mac with a counting window: 300 of 300 clicks registered at every gap
-    /// tried, down to half a millisecond (1,256 a second). One millisecond leaves a browser room to keep up: about 680 a second.
+    /// tried, down to half a millisecond. One millisecond leaves a browser room to keep up. The rate reached is in the README.
     static let clickGap: useconds_t = 1000
 
+    /// For tests: the screen to plan against, in place of whatever app is in front of the person running them.
+    public var fixed: [String: Any]?
+
     public func read(app: String? = nil) -> [String: Any] {
+        if let fixed { return fixed }
+        spot = nil
         moved = false
         do {
             if let app, config.level(app: app, host: nil) == "blocked" { throw Fail("\(app) is blocked in Glide's settings") }
@@ -205,31 +214,49 @@ public final class Agent {
     public static func judge(_ a: [String: Any], element: (role: String, label: String, secure: Bool)?, focusedRole: String?,
                              app: String?, host: String?, config: Config, request: String = "") -> Verdict {
         var v: Verdict
-        switch a["do"] as? String {
+        // a check that a person is there is theirs, whichever way a step would answer it: a click, a key on the box, typing the letters
+        if Guard.humanCheck(element?.label ?? a["target"] as? String ?? "") {
+            return .deny("This page wants to check that you are a person. That part is yours: do it, then tell me to carry on.")
+        }
+        let kind = a["do"] as? String
+        // nor does Glide buy or pay, by a click or by Return or Space on the control: that one is always the person's own
+        if kind == "click" || kind == "burst" || (kind == "key" && [36, 76, 49].contains(Keys.parse(a["keys"] as? String ?? "")?.code ?? 0)),
+           Guard.buys(role: element?.role ?? "", label: element?.label ?? a["target"] as? String ?? "") {
+            return .deny("Glide does not buy or pay for things. That last click is yours.")
+        }
+        switch kind {
         case "click", "burst":
             let label = element?.label ?? (a["target"] as? String ?? "")
-            if Guard.humanCheck(label) { return .deny("This page wants to check that you are a person. That part is yours: do it, then tell me to carry on.") }
             v = config.askBeforeCommit ? Guard.click(role: element?.role ?? "", label: label) : .allow
             if config.askBeforeCommit, v == .allow, app == "System Settings" { v = Guard.protection(label: label) }
+            // one yes cannot stand for many sends, deletes or payments
+            if a["do"] as? String == "burst", v != .allow { return .deny("\"\(label)\" sends, deletes or pays, so it is not clicked many times over. Ask for it once.") }
         case "window":
             v = .allow  // moving a window changes nothing inside it; an app set to view-only is still left alone, by the check below
         case "type", "paste":
             let text = a["text"] as? String ?? "", role = element?.role ?? ""
             v = Guard.type(text: text, role: role, secure: config.blockPasswordFields && (element?.secure ?? false))
             if case .confirm = v, !config.askBeforeSecrets { v = .allow }
+            // a pasted line break runs the line in a terminal, as Return does (typed text has its line breaks turned to spaces)
+            if config.askBeforeCommit, v == .allow, a["do"] as? String == "paste", text.contains(where: \.isNewline), let app, Config.runsCode(app) {
+                v = .confirm("In \(app) this runs what was pasted.")
+            }
         case "key":
             // in chat and mail apps Return sends from any box, so it is judged like Return in a message box
             // (a search field is the one box there that only searches)
-            let role = focusedRole != "searchfield" && config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
+            // (and a box named for searching is one whatever kind of box the page built it from: Google's is a text area)
+            let searching = focusedRole == "searchfield" || element?.label.contains(#/(?i)\bsearch\b/#) == true
+            let role = searching ? "searchfield" : config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
             v = config.askBeforeCommit ? Guard.key(chord: a["keys"] as? String ?? "", focusedRole: role) : .allow
             // shortcut: Mail's cmd+shift+d is the one send key known that is not Return; add an app's own here when another turns up
             if config.askBeforeCommit, app == "Mail", let k = Keys.parse(a["keys"] as? String ?? ""), k.code == Keys.parse("d")?.code,
                k.flags.contains([.maskCommand, .maskShift]) {
                 v = .confirm("In Mail this shortcut sends the message.")
             }
-            // with the app limits off a terminal is open to Glide, and Return there runs what was typed: asked about like a send
-            if config.askBeforeCommit, let app, Config.runsCode.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame }),
-               let k = Keys.parse(a["keys"] as? String ?? ""), k.code == 36 {
+            // with the app limits off a terminal is open to Glide, and Return there runs what was typed: asked about like a send.
+            // Keypad Enter does the same, and so do control+m, control+j and control+o in a shell.
+            if config.askBeforeCommit, let app, Config.runsCode(app), let k = Keys.parse(a["keys"] as? String ?? ""),
+               [36, 76].contains(k.code) || (k.flags.contains(.maskControl) && [46, 38, 31].contains(k.code)) {
                 v = .confirm("In \(app) this runs what was typed.")
             }
         case "open_url":
@@ -263,10 +290,20 @@ public final class Agent {
         return v
     }
 
+    /// The request is only the order to do this ("send it", "okay, delete that now"), so asking "Send it?" would ask for what was just said.
+    static func orders(_ request: String, _ verb: String) -> Bool {
+        guard ["send", "post", "delete", "submit", "run"].contains(verb) else { return false }
+        let t = request.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        let line = "((ok|okay|yes|yeah|now|please|just|go ahead and) )*\(verb)( (it|this|that|the (message|email|mail|reply|post|form|command)))?( (now|please|already))*"
+        return t.range(of: "^\(line)$", options: .regularExpression) != nil
+    }
+
     /// `unknown` marks a click found by sight with nothing readable under it.
     private func gate(_ a: [String: Any], _ what: String, element: (role: String, label: String, secure: Bool)? = nil,
                       focusedRole: String? = nil, app: String?, host: String?, unknown: Bool = false) throws -> Verdict {
         var v = Agent.judge(a, element: element, focusedRole: focusedRole, app: app, host: host, config: config, request: said)
+        // "Send it." is the yes: a request that is nothing but the order for this very step is not asked about a second time
+        if case .confirm(let why) = v, Agent.orders(said, Ask(what: what, why: why, site: nil).verb) { v = .allow }
         if unknown, v == .allow, config.askBeforeCommit { v = .confirm("Glide found this by sight and cannot tell what the click will do.") }
         // With the question to the person off, a link nobody named is still not opened blind. A refusal is told to the planner as a step
         // that failed, so it reaches the goal another way (a search, the site's own menu) instead of stopping.
@@ -287,10 +324,22 @@ public final class Agent {
     private func ask(_ what: String, _ why: String, site: String? = nil) throws {
         let yes = confirm(Ask(what: what, why: why, site: site))
         since = CFAbsoluteTimeGetCurrent()  // answering the prompt is not an interruption
-        if !yes { throw Stop(status: "declined", detail: why) }
+        if !yes {  // said as what did not happen, so it reads as an answer and not as the question again
+            let not = ["send": "Not sent. It stays as typed: say \"send it\" when you want it sent.", "delete": "Not deleted.", "remove": "Not removed.",
+                       "post": "Not posted.", "publish": "Not published.", "submit": "Not submitted.", "run": "Not run.", "open": "Not opened.", "type": "Not typed."]
+            throw Stop(status: "declined", detail: not[Ask(what: what, why: why, site: site).verb] ?? "Okay, left as it was.")
+        }
     }
 
     /// Before a real mouse click lands: the point must be on the app that was read, and whatever is really there passes the commit check too.
+    /// What a real click at `p` would land on right now, or nil when another app's window is on top there.
+    private func hit(_ p: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?, pid: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let hit,
+              AXUIElementGetPid(hit, &pid) == .success, pid == screen.pid else { return nil }
+        return hit
+    }
+
     private func checkPoint(_ p: CGPoint, intended: String) throws {
         guard screen.pid != 0, Screen.owner(at: p) == screen.pid else {
             throw Fail("\"\(intended)\" is covered or off screen; read the screen again")
@@ -324,6 +373,8 @@ public final class Agent {
     /// The click put the cursor in a text box it was not in before: the box inside or beside the listed one (a search field's real input).
     private func movedToABox(from was: AXUIElement?) -> Bool {
         guard let now = focus(), was.map({ !CFEqual($0, now) }) ?? true, var role = axCopy(now, kAXRoleAttribute) as? String else { return false }
+        // the typing was judged for the box that was asked for: a password box that took the cursor instead gets none of it
+        if config.blockPasswordFields, axCopy(now, kAXSubroleAttribute) as? String == "AXSecureTextField" { return false }
         if role.hasPrefix("AX") { role.removeFirst(2) }
         return Screen.inputs.contains(role.lowercased())
     }
@@ -344,6 +395,14 @@ public final class Agent {
                 throw Fail("\(a["do"] ?? "this step") needs \"id\", a field or button from the screen list; where there is no field to type into, press keys with {\"do\":\"key\"} instead")
             }
             throw Fail("unknown id \(id); read the screen again")
+        }
+        // A page that redrew itself since it was read (a game, a feed) leaves the element behind. The one thing of the same kind and
+        // name is found again, in a reading of its own so the ids the rest of the plan points at keep their meaning.
+        if axFrame(el.ax) == nil {
+            let again = Screen()
+            _ = try? again.snapshot(app: screen.appName, reading: reading, tabs: tabs)
+            let same = again.elements.values.filter { $0.role == el.role && $0.label == el.label }
+            if same.count == 1 { return same[0] }
         }
         return el
     }
@@ -594,8 +653,10 @@ public final class Agent {
             if a["id"] == nil, let what = a["target"] as? String {  // described, not listed: find it by sight
                 guard let locate else { throw Fail("click needs \"id\"") }
                 let p = try locate(what)
-                guard screen.pid != 0, Screen.owner(at: p) == screen.pid else {
-                    throw Fail("that is not in the app Glide last read; read the screen again")
+                let owner = Screen.owner(at: p)
+                guard screen.pid != 0, owner == screen.pid else {
+                    let other = owner.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "nothing"
+                    throw Fail("that spot is on \(other), not on the app Glide last read; read the screen again")
                 }
                 // judged by what is really under the point and by how it was described: a risky word in either one asks first
                 let under = Screen.describe(at: p, pid: screen.pid, wantPress: false)
@@ -609,22 +670,54 @@ public final class Agent {
             let el = try element(a)
             _ = try gate(a, "Click \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
             let frame = axFrame(el.ax)
+            // "click Start, then click it many times": the first click made the page swap its start button for the click area, so the
+            // thing itself is gone, but the place is the same. Each click of the burst is still judged by what is under it.
+            let id = a["id"] as? String ?? ""
+            let centre = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? (spot?.id == id ? spot?.at : nil)
+            if let centre { spot = (id, centre) }
             onTarget?(frame, el.label, "click")
             let w = Watch(screen.pid)
             let t0 = CFAbsoluteTimeGetCurrent()
             var r: [String: Any] = ["label": el.label, "role": el.role, "tier": "ax"]
-            let times = min(max(Int(a["times"] as? String ?? "") ?? a["times"] as? Int ?? 1, 1), 20_000)
             if a["do"] as? String == "burst" {
-                // Many clicks on one thing (a click-speed test, a counter): real clicks as fast as the system takes them, one wait at the end.
-                // The pointer is held on the spot meanwhile, so what ends a burst early is "stop", Escape twice or a new request.
-                guard let frame else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
-                let p = CGPoint(x: frame.midX, y: frame.midY)
+                // Many clicks on one thing (a click-speed test, a counter): real clicks, one wait at the end. The pointer is held on the spot meanwhile.
+                // Every click is looked at first, as a single click is. The first clicks may change what is under the pointer (a test's
+                // start button gives way to its click area). After that a change means the test is over and its result is up, so the
+                // clicking ends there and the result stays. It also ends when the person touches the keyboard or mouse, on "stop",
+                // Escape twice or a new request. Measured on a click-speed site: 2,651 clicks counted in its 5 seconds.
+                let times = min(max(Int(a["times"] as? String ?? "") ?? a["times"] as? Int ?? 1, 1), 20_000)
+                guard let p = centre else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
                 try checkPoint(p, intended: el.label)
                 NSRunningApplication(processIdentifier: screen.pid)?.activate()
                 CFRunLoopRunInMode(.defaultMode, 0.05, false)
+                // A click test's start button turns into its click area, and a counter changes its number: those are clicked on.
+                // What a single click would be asked about or refused (a send, a delete, a purchase, a human check) is not.
+                let harmless = { [config] (e: AXUIElement) -> Bool in
+                    guard let d = Screen.describe(e, wantPress: false) else { return true }  // a bare area of the page with no name
+                    return !Guard.humanCheck(d.label) && !Guard.buys(role: d.role, label: d.label)
+                        && (!config.askBeforeCommit || Guard.click(role: d.role, label: d.label) == .allow)
+                }
+                // the same thing: the same element, or one of the same kind and name with only its digits changed (a counter on it)
+                let name = { (e: AXUIElement) in Screen.describe(e, wantPress: false).map { $0.role + " " + $0.label.filter { !$0.isNumber } } }
+                guard var last = hit(p) else { throw Fail("\"\(el.label)\" is covered or off screen; read the screen again") }
                 let b0 = CFAbsoluteTimeGetCurrent()
-                var done = 0
+                var done = 0, ended: Error?
                 while done < times, !cancelled {
+                    guard let now = hit(p) else { break }  // another app's window came over it
+                    if !CFEqual(now, last), name(now) != name(last) {
+                        if done > 3 { break }
+                        guard harmless(now) else {
+                            ended = Fail("something that is not for clicking many times came under the pointer after \(done) clicks, so the clicking stopped")
+                            break
+                        }
+                    }
+                    last = now
+                    // Glide's own clicks press no key and move no mouse, so either of those in this burst's time is the person
+                    if config.stopOnTouch, done % 50 == 49, [CGEventType.keyDown, .scrollWheel, .mouseMoved].contains(where: {
+                        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < CFAbsoluteTimeGetCurrent() - b0 - 0.05 }) {
+                        ended = Stop(status: "interrupted", detail: "you used the mouse or keyboard, so Glide stopped after \(done) clicks")
+                        break
+                    }
                     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                         CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
                     }
@@ -632,6 +725,7 @@ public final class Agent {
                     usleep(Agent.clickGap)
                 }
                 since = CFAbsoluteTimeGetCurrent()  // our own clicks are not the human
+                if let ended { throw ended }
                 r["times"] = done
                 r["per_second"] = Int(Double(done) / max(CFAbsoluteTimeGetCurrent() - b0, 0.001))
                 return r.merging(w.settle()) { $1 }
@@ -652,7 +746,8 @@ public final class Agent {
                 lastFast = CFAbsoluteTimeGetCurrent()
                 since = lastFast  // our own click is not the human
                 r["tier"] = "fast"
-                return rushing ? r : r.merging(w.settle()) { $1 }
+                // with another click to follow, only long enough for what this one opened (a menu, a popover) to be there when the next is checked
+                return r.merging(rushing ? w.settle(first: 0.03, quiet: 0.02, limit: 0.3) : w.settle()) { $1 }
             }
             if el.pressable {
                 // real clicks sent a moment ago are still on their way to the app: a press through accessibility must not overtake them
@@ -711,7 +806,8 @@ public final class Agent {
             let focused = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute))
             // the same role names the screen list uses, so a search field is known as one
             let role = focused.flatMap { Screen.describe($0, wantPress: false)?.role } ?? focused.flatMap { axCopy($0, kAXRoleAttribute) as? String }.map { String($0.dropFirst(2)).lowercased() }
-            _ = try gate(a, "Press \(keys)", focusedRole: role, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
+            let on = focused.flatMap { Screen.describe($0, wantPress: false) }.map { (role: $0.role, label: $0.label, secure: $0.secure) }
+            _ = try gate(a, "Press \(keys)", element: on, focusedRole: role, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
             let w = Watch(pid)
             chord(code, flags, pid: pid)
             return w.settle().merging(["keys": keys]) { $1 }

@@ -105,6 +105,16 @@ else:
     check("the question held the keyboard", took < 20 and send(cmd="screen", app="TextEdit").get("elements", "") == before,
           "" if took < 20 else "the keys did not reach the question: it gave up on its own after a minute, or this terminal may not send keys")
 
+    # a spoken no answers the question too. A test copy takes what was "said" over its socket: no microphone is opened.
+    send(cmd="call")  # the shortcut: a listening session
+    threading.Thread(target=lambda: (time.sleep(2), send(cmd="hear", text="No, don't.")), daemon=True).start()
+    t0 = time.time()
+    r = run({"do": "key", "keys": "cmd+delete"})
+    took = time.time() - t0
+    check("a spoken no answers the question", r["status"] == "declined" and took < 12, f'{r["status"]} after {took:.1f} s')
+    check("and says what did not happen", "Not deleted" in json.dumps(r), json.dumps(r)[:160])
+    if send(cmd="status").get("hearing"): send(cmd="call")  # the session ends
+
 # 3. a web page, where browsers only hand over their page when asked
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
 check("opens a web page", r["status"] == "done", why(r))
@@ -131,7 +141,7 @@ check("a spoken-style request works end to end", r.get("status") == "done", f'{t
 # 5. clicking by sight, only if Screen Recording is on
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
 time.sleep(3)
-send(cmd="screen")  # a click by sight is only made in the app Glide last read
+send(cmd="screen", app="Google Chrome")  # a click by sight is only made in the app Glide last read (Calculator, just opened, may still be coming forward)
 r = run({"do": "click", "target": "the search box at the top of the page"})
 if "Screen Recording" in why(r):
     print("skip  clicking by sight (Screen Recording is off, which is fine)")

@@ -14,7 +14,10 @@ public final class Pilot {
     public var onState: ((State, String) -> Void)?
     public var onSteps: (([String], Int) -> Void)?
     /// A task ended well. For the overlay's finish mark.
-    public var onDone: (() -> Void)?
+    /// A task ended well. True when it earned a celebration: the person asked for one, or it was more than a minute of work.
+    public var onDone: ((Bool) -> Void)?
+    /// Words heard in a session were taken as not said to Glide, and nothing was done with them.
+    public var onSkipped: (() -> Void)?
     /// Shows and speaks a line to the user.
     public var say: ((String) -> Void)?
     /// The person's own Claude API key, if they gave one. A test copy answers nil, so it can never spend their money.
@@ -35,6 +38,7 @@ public final class Pilot {
     private var sawKept = false  // a round of this task read an app the settings keep on this Mac, so what was done stays here too
     private var lastPoll = 0.0
     private var asked = 0
+    private var spoken = false
     private var unsure = false  // the words came from an open microphone and may not be for Glide: the planner says, before anything shows
 
     public init(agent: Agent, brain: Brain, recipes: Recipes, log: Log) {
@@ -90,7 +94,7 @@ public final class Pilot {
             return ["status": status, "say": ""]
         }
         onState?(state, text)
-        if status == "done" { onDone?() }
+        if status == "done" { onDone?(request.contains(#/(?i)confetti|celebrat/#) || (began > 0 && CFAbsoluteTimeGetCurrent() - began >= 60)) }
         if !text.isEmpty { say?(text) }
         record(status, text)
         return ["status": status, "say": text]
@@ -112,12 +116,17 @@ public final class Pilot {
     public var memory: URL? { didSet { brain.remembered = memory.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?.split(separator: "\n").map(String.init) ?? [] } }
 
     /// The thing to remember, when that is what the words ask; an empty one for "forget everything you remember".
-    /// Words only overheard must speak of the person themself ("my", "I"), so a video's "remember that" is not kept.
-    static func toRemember(_ request: String, overheard: Bool = false) -> String? {
+    static func toRemember(_ request: String) -> String? {
         let t = request.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         if t.wholeMatch(of: #/(?i)forget (everything|all|what) (you remember|i told you|i asked you to remember|you know about me)/#) != nil { return "" }
-        guard let fact = t.wholeMatch(of: #/(?i)(?:please )?remember (?:that|this:?) (.{3,200})/#).map({ String($0.1) }) else { return nil }
-        return overheard && fact.firstMatch(of: #/(?i)\b(my|i|i'm|me|mine|our|we)\b/#) == nil ? nil : fact
+        return t.wholeMatch(of: #/(?i)(?:please )?remember (?:that|this:?) (.{3,200})/#).map { String($0.1) }
+    }
+
+    private func remember(_ fact: String, in memory: URL) -> [String: Any] {
+        brain.remembered = fact.isEmpty ? [] : Array((brain.remembered + [fact]).suffix(20))  // the oldest goes when there are more than twenty
+        try? brain.remembered.joined(separator: "\n").write(to: memory, atomically: true, encoding: .utf8)
+        via = "Instant"
+        return finish(.idle, "done", fact.isEmpty ? "Forgotten." : "I will remember that.")
     }
 
     /// A question is answered from the page's own words, so it is given more of a long page than a task is.
@@ -204,6 +213,22 @@ public final class Pilot {
     static func needsPerson(_ r: [String: Any]) -> String? {
         let last = (r["results"] as? [[String: Any]])?.last, why = last?["detail"] as? String ?? ""
         return why.contains("Accessibility is off") || (last?["do"] as? String == "screenshot" && why.contains("is off for Glide")) ? why : nil
+    }
+
+    /// A spoken answer to the question before a risky step: true for a yes, false for a no, nil for words that are neither.
+    public static func answer(_ text: String) -> Bool? {
+        let words = text.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+        guard let first = words.first else { return nil }
+        if ["no", "nope", "nah", "don't", "dont", "stop", "cancel", "wait", "never", "hold"].contains(first) || words.prefix(3).contains("not") { return false }
+        let strong: Set = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "do", "send", "post", "delete", "run", "submit", "confirm", "confirmed", "fine", "right", "correct"]
+        let soft: Set = ["ahead", "it", "that", "this", "now", "please", "and", "type", "open"]
+        return words.count <= 6 && words.contains(where: strong.contains) && words.allSatisfy { strong.contains($0) || soft.contains($0) } ? true : nil
+    }
+
+    /// "Mute yourself", "go on mute": said in a listening session, it closes the microphone until the button is clicked.
+    public static func isMute(_ request: String) -> Bool {
+        let t = request.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        return t.wholeMatch(of: #/((hey|ok|okay|please|just|can you|could you|now) )*(mute( yourself| your self| the mic| the microphone| it)?|go (on )?mute|be quiet|stay quiet)( (now|please|ok|okay|for now|for a bit|for a while))*/#) != nil
     }
 
     /// "Hang up", "that's all": said in a listening session, it ends the session.
@@ -294,8 +319,10 @@ public final class Pilot {
 
     /// One spoken or typed request, start to finish.
     /// `overheard`: said in an open listening session with no name, so it may not have been said to Glide at all.
-    public func handle(_ text: String, heard overheard: Bool = false) -> [String: Any] {
+    /// `spoken`: the words came through the microphone, so a speech model wrote them down.
+    public func handle(_ text: String, heard overheard: Bool = false, spoken: Bool = false) -> [String: Any] {
         unsure = overheard && question == nil && config.skipOthers  // an answer to Glide's own question is for Glide
+        self.spoken = spoken
         // A task still with Claude Code is replaced by this one: it is taken back if not yet picked up, and its late steps are refused.
         replaced = via == "Claude Code" && began > 0 ? request : nil
         lock.lock()
@@ -318,12 +345,8 @@ public final class Pilot {
         agent.reading = Pilot.isQuestion(text)
         agent.tabs = text.range(of: #"\btabs?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
 
-        if let memory, let fact = Pilot.toRemember(request, overheard: unsure) {
-            brain.remembered = fact.isEmpty ? [] : Array((brain.remembered + [fact]).suffix(20))  // the oldest goes when there are more than twenty
-            try? brain.remembered.joined(separator: "\n").write(to: memory, atomically: true, encoding: .utf8)
-            via = "Instant"
-            return finish(.idle, "done", fact.isEmpty ? "Forgotten." : "I will remember that.")
-        }
+        // words from an open microphone may be a video's or a call's: those wait until the planner has taken them as meant for Glide (below)
+        if let memory, !unsure, let fact = Pilot.toRemember(request) { return remember(fact, in: memory) }
 
         // a route the person taught comes first, even for words that are simple enough to need no model
         if let hit = recipes.find(request) {
@@ -393,7 +416,7 @@ public final class Pilot {
             do {
                 // a picture of the screen and the talk so far stay on this Mac: Claude plans from the request and the list
                 plan = try brain.plan(request: request, screen: screen, history: trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed,
-                                      key: key, picture: cloud ? nil : agent.takePicture(), talk: cloud ? [] : recent(), heard: quiet)
+                                      key: key, picture: cloud ? nil : agent.takePicture(), talk: cloud ? [] : recent(), heard: quiet, spoken: spoken && round == 0)
             } catch {
                 log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
                 return stuck("the local model did not answer", "\(error)")
@@ -407,8 +430,10 @@ public final class Pilot {
                 log.write(["do": "skipped", "chars": heard.count])
                 began = 0
                 onState?(.idle, "")
+                onSkipped?()
                 return ["status": "skipped", "say": ""]
             }
+            if unsure, round == 0, let memory, let fact = Pilot.toRemember(request) { return remember(fact, in: memory) }
             // each way of going nowhere is told to the planner once, and ends the task the second time
             func again(_ why: String, _ line: String) -> [String: Any]? {
                 failures += 1
@@ -494,6 +519,7 @@ public final class Pilot {
 
     /// Whether what is on screen may be shown to Claude. Apps set to look or blocked stay on this Mac.
     private func cloudScreen(app: String? = nil) -> [String: Any] {
+        (agent.tabs, agent.reading) = (true, false)  // not what the last request said here happened to leave behind
         let s = agent.read(app: app)
         // what goes to Claude never names the app or site that was held back
         let kept: [String: Any] = ["status": "error", "detail": "that app or site is kept on this Mac by Glide's settings, so it is not shown to Claude"]

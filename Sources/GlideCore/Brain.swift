@@ -26,6 +26,8 @@ func exchange(_ req: URLRequest) -> (data: Data?, status: Int, error: Error?) {
 public final class Brain {
     public var config: Config
     public init(config: Config) { self.config = config }
+    /// The names of the apps on this Mac, given to the planner with a spoken request so a misheard name can be read right.
+    public var apps: [String] = []
     /// How a request reaches a model. Tests swap it for canned replies, so nothing they do touches the network.
     var send = exchange
     // Models that spent a whole reply thinking and left the answer empty. They are handed an empty thought to start from, which skips it.
@@ -159,10 +161,10 @@ public final class Brain {
     var viaCode = Claude.viaCode  // canned in tests
 
     public func plan(request: String, screen: [String: Any], history: [String] = [], key: String? = nil, picture: Data? = nil, talk: [String] = [],
-                     heard: Bool = false) throws -> Plan {
+                     heard: Bool = false, spoken: Bool = false) throws -> Plan {
         let t0 = CFAbsoluteTimeGetCurrent()
         let model = config.plannerModel
-        let parts = message(request: request, screen: screen, history: history, cloud: key != nil, talk: talk, heard: heard, plan: key == Brain.onPlan)
+        let parts = message(request: request, screen: screen, history: history, cloud: key != nil, talk: talk, heard: heard, spoken: spoken, plan: key == Brain.onPlan)
         let user = parts.screen + parts.rest
         func ask() throws -> String {
             let seen: Any = picture.map { [["type": "image_url", "image_url": ["url": "data:image/png;base64," + $0.base64EncodedString()]], ["type": "text", "text": user]] } ?? user
@@ -206,7 +208,7 @@ public final class Brain {
     /// The planner's message about one screen and one request, in two parts. `screen` is the same for every request made on that screen
     /// and comes first, so the local model keeps it loaded from one request to the next and reads only what is new.
     // Measured on this Mac with a 6,900-token screen: 0.5 s for the next request on it, against 3.7 s when the talk so far came before the screen.
-    func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, plan: Bool = false) -> (screen: String, rest: String) {
+    func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, spoken: Bool = false, plan: Bool = false) -> (screen: String, rest: String) {
         let app = screen["app"] as? String ?? ""
         var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(config.plannerModel), on this Mac").\n\n"
         if !remembered.isEmpty { s += "The user asked you to remember:\n" + remembered.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
@@ -223,19 +225,56 @@ public final class Brain {
         var r = ""
         if !talk.isEmpty { r += "Earlier in this conversation:\n" + talk.joined(separator: "\n") + "\n\n" }
         if !history.isEmpty { r += "Already done for this request:\n" + history.joined(separator: "\n") + "\n\n" }
-        r += Brain.hints(request)
-        if let on = screen["pointer"] as? String, !on.isEmpty { r += "The user's pointer is on \(on): \"this\", \"that\" and \"here\" in the request mean that element.\n" }
+        r += Brain.hints(request, screen: screen)
+        // only before Glide's first step: its own clicks move the pointer, and where it left it says nothing about "this"
+        if history.isEmpty, let on = screen["pointer"] as? String, !on.isEmpty { r += "The user's pointer is on \(on): \"this\", \"that\" and \"here\" in the request mean that element.\n" }
         if screen["sight"] as? Bool == false { r += "No picture of the screen can be taken right now, so look and screenshot would fail: act through the listed elements, keys and addresses.\n" }
-        if heard { r += "The request below was heard by the microphone in an open listening session (rule 18).\n" }
+        if heard {
+            r += "The request below was heard by the microphone in an open listening session (rule 18).\n"
+        } else if spoken {
+            // nothing else is playing and nobody else is on the microphone, so the words are the person's own, said to Glide.
+            // The names a speech model gets wrong most are the ones only this Mac knows ("Chargib T" is ChatGPT). The list stays on this Mac.
+            r += "The request below was spoken to you by the user and written down by a speech model, which often gets names wrong. A name in it that is no app, site or thing you know was misheard: take the one that sounds nearest among the apps on this Mac and what is on screen, and never invent a web address for it."
+            if !cloud, !apps.isEmpty { r += " Apps on this Mac: \(apps.joined(separator: ", "))." }
+            r += "\n"
+            for (heard, app) in Brain.soundsLike(request, apps: apps) { r += "\"\(heard)\" in the request sounds like the app \(app).\n" }
+        }
         return (s, r + "Request: \(request)")
     }
 
     /// What only some requests need to be told. It is said in the message, when the request calls for it, and not in the system prompt:
     /// measured, every line added there shifted how the planner treats requests the line has nothing to do with (a human check, overheard talk).
-    static func hints(_ request: String) -> String {
+    /// Words of a spoken request that nearly spell an app on this Mac ("Chargib T" and ChatGPT, "sticky" and Stickies), for a request
+    /// that is about an app. The planner is told the likeness and decides: nothing is opened on a likeness alone.
+    static func soundsLike(_ request: String, apps: [String]) -> [(heard: String, app: String)] {
+        guard request.firstMatch(of: #/(?i)\b(open|launch|start|go to|switch to|close|quit|app|apps|application)\b/#) != nil else { return [] }
+        let words = request.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let names = apps.map { (name: $0, letters: Array($0.lowercased().filter { $0.isLetter || $0.isNumber })) }.filter { $0.letters.count >= 4 }
+        var best: [String: (heard: String, score: Double)] = [:]
+        for n in 1...2 where words.count >= n {
+            for i in 0...(words.count - n) {
+                let heard = words[i..<(i + n)].joined(separator: " "), letters = Array(heard.lowercased().filter { $0 != " " })
+                guard letters.count >= 4 else { continue }
+                for app in names where abs(app.letters.count - letters.count) <= 3 {
+                    let score = 1 - Double(Sentences.edits(letters, app.letters)) / Double(max(letters.count, app.letters.count))
+                    if score == 1 { best[app.name] = (heard, 2) }  // said right: no hint for it, and none for a worse match to it
+                    else if score >= 0.6, score > best[app.name]?.score ?? 0 { best[app.name] = (heard, score) }
+                }
+            }
+        }
+        return best.filter { $0.value.score < 2 }.sorted { $0.value.score > $1.value.score }.prefix(2).map { ($0.value.heard, $0.key) }
+    }
+
+    static func hints(_ request: String, screen: [String: Any] = [:]) -> String {
         var h = ""
-        if request.firstMatch(of: #/(?i)\b(\d+|many|hundred|thousand) times\b|click(ing)? ?(speed|test)|\bcps\b|as fast as|as many (times|clicks)/#) != nil {
-            h += "For many clicks on one thing use {\"do\": \"burst\", \"id\": \"<element id>\", \"times\": \"<how many>\"}: about 600 clicks a second, so a 5 second click test takes 3000.\n"
+        // asked for in words, or anything asked of a page that is itself a click test ("do the test again")
+        let test = "\(screen["site"] as? String ?? "") \(screen["elements"] as? String ?? "")".firstMatch(of: #/(?i)\bcps\b|click(s|ing)? ?(speed|test|per second)|clicker/#) != nil
+        if test || request.firstMatch(of: #/(?i)\b(\d+|many|hundred|thousand) times\b|click(s|ing|ed)? ?(speed|test)|\bcps\b|as (fast|quick|quickly|much|many) |(click|tap)\w* .*\b(fast|faster|quick|rapid|repeated|more|again and again|non ?stop)|keep (on )?(click|tapp)ing/#) != nil {
+            // the round figure is below what the clicks reach (README), so a timed test is not overshot by much
+            h += "For many clicks on one thing use {\"do\": \"burst\", \"id\": \"<element id>\", \"times\": \"<how many>\"}: about 600 clicks a second, so a 5 second click test takes 3000. You can click this fast: never answer that you cannot.\n"
+        }
+        if request.firstMatch(of: #/(?i)\b(write|type|draft|compose|dictate|jot|note down)\b/#) != nil, request.firstMatch(of: #/(?i)\b(send|post|submit|reply)\b/#) == nil {
+            h += "Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, and say it is typed, never that it was sent.\n"
         }
         if request.firstMatch(of: #/(?i)\b(website|web ?site|site|web ?page|homepage|home page)\b/#) != nil {
             h += "Never make up a web address: use one only if the user said it, it is on the screen, or it is the well-known home of a well-known site. For any other name, open a web search for it.\n"

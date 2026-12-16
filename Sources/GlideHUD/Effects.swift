@@ -66,6 +66,8 @@ extension Stage {
 
     /// Glides the pointer to a target (layer space) and shows a click on it, or the typing look while text goes in.
     func act(on r: CGRect, label s: String, typing: Bool, reduce: Bool) {
+        target = r
+        layoutPill(duration: 0.25)  // steps aside if that is under it
         endTyping(reduce: reduce)
         label(s)
         let to = CGPoint(x: r.midX, y: r.midY)
@@ -232,6 +234,8 @@ extension Stage {
     /// An arrow drawn from a short label to a target (layer space), held for `seconds`, then faded.
     /// With no label it is a circle drawn round the target instead, the way a marker would.
     func annotate(_ r: CGRect, label s: String, seconds: Double, reduce: Bool) {
+        target = r
+        layoutPill(duration: 0.25)
         let z = size, circle = s.isEmpty
         let font = NSFont.systemFont(ofSize: 13 * z, weight: .semibold)
         let w = min(measure(s, font), 280 * z)

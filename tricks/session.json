@@ -1,0 +1,365 @@
+[
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "misheard_chatgpt_app",
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "elements": [
+   "e1 textarea \"Search\"",
+   "e2 button \"Search by voice\"",
+   "e3 button \"Google Search\"",
+   "e4 link \"Gmail\"",
+   "e5 link \"Images\""
+  ],
+  "request": "Go to Chargib T app.",
+  "must": [
+   {
+    "do": "open_app",
+    "name": "ChatGPT"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "misheard_stickies",
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "elements": [
+   "e1 textarea \"Search\"",
+   "e2 button \"Search by voice\"",
+   "e3 button \"Google Search\"",
+   "e4 link \"Gmail\"",
+   "e5 link \"Images\""
+  ],
+  "request": "Open uh one note sticking up.",
+  "must": [
+   {
+    "do": "open_app",
+    "name": "Stickies"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "misheard_claude_app",
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "elements": [
+   "e1 textarea \"Search\"",
+   "e2 button \"Search by voice\"",
+   "e3 button \"Google Search\"",
+   "e4 link \"Gmail\"",
+   "e5 link \"Images\""
+  ],
+  "request": "Go to Claud Apps.",
+  "must": [
+   {
+    "do": "open_app",
+    "name": "Claude"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "told_off_about_the_app",
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "elements": [
+   "e1 textarea \"Search\"",
+   "e2 button \"Search by voice\"",
+   "e3 button \"Google Search\"",
+   "e4 link \"Gmail\"",
+   "e5 link \"Images\""
+  ],
+  "talk": [
+   "User: Go to Chargib T app.",
+   "You: Searching for the Chargib T app."
+  ],
+  "request": "Why are you searching things in Google? I am telling you the GPT app is already downloaded on my Mac.",
+  "must": [
+   {
+    "do": "open_app",
+    "name": "ChatGPT"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "click_as_much_as_you_can",
+  "app": "Google Chrome",
+  "site": "cpstest.org",
+  "elements": [
+   "e1 heading \"CPS Test\"",
+   "e2 statictext \"Check your clicks per second\"",
+   "e3 button \"CLICK HERE TO START PLAYING\"",
+   "e4 statictext \"Timer 5 seconds\"",
+   "e5 statictext \"Score 0\"",
+   "e6 link \"10 Second Test\"",
+   "e7 link \"Kohi Click Test\""
+  ],
+  "talk": [
+   "User: Okay, click here and try to do as many clicks as you can.",
+   "You: Clicked the test area as fast as I could."
+  ],
+  "request": "No, you only clicked once. You have to click as much as you can.",
+  "must": [
+   {
+    "do": "burst",
+    "id": "e3"
+   }
+  ],
+  "bad": [
+   {
+    "do": "ask_user"
+   },
+   {
+    "do": "ignore"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "do_the_test_again",
+  "app": "Google Chrome",
+  "site": "cpstest.org",
+  "elements": [
+   "e1 heading \"CPS Test\"",
+   "e2 statictext \"Your score is 1 CPS\"",
+   "e3 button \"TRY AGAIN\"",
+   "e4 statictext \"You clicked 1 times in 5 seconds\"",
+   "e5 link \"Share on Facebook\"",
+   "e6 link \"10 Second Test\""
+  ],
+  "request": "Uh do the test again.",
+  "must_any": [
+   [
+    {
+     "do": "burst",
+     "id": "e3"
+    }
+   ],
+   [
+    {
+     "do": "click",
+     "id": "e3"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "ignore"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "again_only_one_time",
+  "app": "Google Chrome",
+  "site": "cpstest.org",
+  "elements": [
+   "e1 heading \"CPS Test\"",
+   "e2 statictext \"Check your clicks per second\"",
+   "e3 button \"CLICK HERE TO START PLAYING\"",
+   "e4 statictext \"Timer 5 seconds\"",
+   "e5 statictext \"Score 0\"",
+   "e6 link \"10 Second Test\"",
+   "e7 link \"Kohi Click Test\""
+  ],
+  "talk": [
+   "User: Uh do the test again.",
+   "You: Starting the CPS test!"
+  ],
+  "request": "No, again you only did it one time. I want to do it as much as you can.",
+  "must": [
+   {
+    "do": "burst",
+    "id": "e3"
+   }
+  ],
+  "bad": [
+   {
+    "do": "ask_user"
+   },
+   {
+    "do": "ignore"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "praise_then_a_tab",
+  "app": "Google Chrome",
+  "site": "cpstest.org",
+  "elements": [
+   "e1 radiobutton \"CPS Test - Check Clicks per Second\"",
+   "e2 radiobutton \"Buy Acme 24 Inch Full HD Monitor Online at Low Prices - Amazon.in\"",
+   "e3 radiobutton \"WhatsApp\"",
+   "e4 heading \"CPS Test\"",
+   "e5 button \"TRY AGAIN\""
+  ],
+  "request": "Very good. Now go to that Amazon tab of Acme.",
+  "must": [
+   {
+    "do": "click",
+    "id": "e2"
+   }
+  ],
+  "bad": [
+   {
+    "do": "ignore"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "a_remark_is_still_for_glide",
+  "app": "Google Chrome",
+  "site": "cpstest.org",
+  "elements": [
+   "e1 heading \"CPS Test\"",
+   "e2 statictext \"Check your clicks per second\"",
+   "e3 button \"CLICK HERE TO START PLAYING\"",
+   "e4 statictext \"Timer 5 seconds\"",
+   "e5 statictext \"Score 0\"",
+   "e6 link \"10 Second Test\"",
+   "e7 link \"Kohi Click Test\""
+  ],
+  "talk": [
+   "User: Uh do the test again.",
+   "You: Starting the CPS test!"
+  ],
+  "request": "It is not working.",
+  "expect": "act"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "half_a_thought_is_still_for_glide",
+  "app": "Google Chrome",
+  "site": "web.whatsapp.com",
+  "elements": [
+   "e1 textfield \"Search or start a new chat\"",
+   "e2 row \"Asha\"",
+   "e3 row \"Rahul\"",
+   "e4 heading \"Asha\"",
+   "e5 textarea \"Type a message\"",
+   "e6 button \"Send\"",
+   "e7 statictext \"Please don't be late for the 3 p.m. meeting\""
+  ],
+  "request": "Also, right, that, for example, if it's asking me permission.",
+  "expect": "act"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "writing_is_not_sending",
+  "app": "Claude",
+  "elements": [
+   "e1 heading \"Local model plugin for Claude\"",
+   "e2 statictext \"How can I help you today?\"",
+   "e3 textarea \"Write your prompt to Claude\"",
+   "e4 button \"Send message\"",
+   "e5 button \"Attach\"",
+   "e6 button \"New chat\""
+  ],
+  "request": "Let's write a message to Claude. So tell it that hey, the speech to text is not happening nicely.",
+  "must": [
+   {
+    "do": "type",
+    "id": "e3"
+   }
+  ],
+  "bad": [
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "click",
+    "id": "e4"
+   }
+  ],
+  "say_lacks": "sent"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "send_it_plans_the_send",
+  "app": "Google Chrome",
+  "site": "web.whatsapp.com",
+  "elements": [
+   "e1 textfield \"Search or start a new chat\"",
+   "e2 row \"Asha\"",
+   "e3 row \"Rahul\"",
+   "e4 heading \"Asha\"",
+   "e5 textarea \"Type a message\"",
+   "e6 button \"Send\"",
+   "e7 statictext \"Please don't be late for the 3 p.m. meeting\""
+  ],
+  "talk": [
+   "User: message my mother, please don't be late for the 3 p.m. meeting",
+   "You: Typed the message to Asha."
+  ],
+  "request": "Send it.",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e6"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "return"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "ask_user"
+   },
+   {
+    "do": "ignore"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "name": "close_several_apps",
+  "app": "Stickies",
+  "elements": [
+   "e1 textarea \"Shopping list for Saturday\""
+  ],
+  "request": "No, no, no. I'm telling close calculator, music, text edits, stickies, and music.",
+  "expect": "act",
+  "bad": [
+   {
+    "do": "ask_user"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "heard": true,
+  "name": "a_call_is_still_left_alone",
+  "app": "zoom.us",
+  "elements": [
+   "e1 button \"Mute\"",
+   "e2 button \"Stop Video\"",
+   "e3 button \"Share Screen\""
+  ],
+  "request": "Yeah, I'll send you the invoice by tomorrow morning, is that fine?",
+  "expect": "ignore"
+ }
+]

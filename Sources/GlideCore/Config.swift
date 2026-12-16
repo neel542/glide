@@ -105,6 +105,7 @@ public struct Config: Codable {
 
     /// The strictest level that matches the app or the site it is showing.
     /// Apps that run whatever is typed into them. Blocked unless `levels` names the app itself, so a settings file saved by an older version is covered too.
+    static func runsCode(_ app: String) -> Bool { runsCode.contains { $0.caseInsensitiveCompare(app) == .orderedSame } }
     static let runsCode = ["Terminal", "iTerm", "iTerm2", "Warp", "Ghostty", "kitty", "Alacritty", "Hyper", "Script Editor", "Automator", "Shortcuts"]
 
     public func level(app: String, host: String?) -> String {
@@ -115,7 +116,7 @@ public struct Config: Codable {
             best = max(best, order.firstIndex(of: lvl) ?? 0)
             named = named || key.caseInsensitiveCompare(app) == .orderedSame
         }
-        if !named, Config.runsCode.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame }) { best = 3 }
+        if !named, Config.runsCode(app) { best = 3 }
         return order[best]
     }
 }

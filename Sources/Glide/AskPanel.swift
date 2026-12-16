@@ -1,10 +1,20 @@
 import AppKit
 
 /// The question Glide asks before anything risky.
-/// It takes the keyboard without bringing Glide to the front, so Return and Escape answer the question
-/// instead of landing in the app Glide is working in (where Return could send a message).
+/// It takes the keyboard without bringing Glide to the front, so a Return meant for the app Glide is working in lands here and does nothing
+/// (there it could send a message). Only a click on the yes button is a yes; Escape and No are a no.
 final class AskPanel: NSPanel {
     private let always = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private static weak var up: AskPanel?
+    private var voiced: Bool?
+    static var isUp: Bool { up != nil }
+    /// An answer that was spoken. A modal wait can only be ended from outside by aborting it, so the answer travels on the panel.
+    static func spoken(_ yes: Bool) {
+        guard let up else { return }
+        up.voiced = yes
+        // from a timer of the question's own run loop, as its time limit does: the one place a modal wait may be ended from outside
+        RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in NSApp.abortModal() }, forMode: .common)
+    }
 
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }  // Escape
@@ -52,10 +62,12 @@ final class AskPanel: NSPanel {
         let giveUp = Timer(timeInterval: wait, repeats: false) { _ in NSApp.abortModal() }
         let look = Timer(timeInterval: 0.3, repeats: false) { _ in key = p.isKeyWindow }
         for t in [giveUp, look] { RunLoop.main.add(t, forMode: .common) }
+        up = p
         let code = NSApp.runModal(for: p)
+        up = nil
         giveUp.invalidate()
         look.invalidate()
         p.orderOut(nil)
-        return (code == .OK, p.always.state == .on, key || p.isKeyWindow)
+        return (p.voiced ?? (code == .OK), p.always.state == .on, key || p.isKeyWindow)
     }
 }

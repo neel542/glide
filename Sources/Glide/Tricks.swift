@@ -49,10 +49,13 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
 
         let plan: Plan
         do {
+            // every case plans with the same apps a spoken request is given on a real Mac, unless it names its own
+            brain.apps = c["apps"] as? [String] ?? ["App Store", "Calculator", "Calendar", "ChatGPT", "Claude", "Codex", "FaceTime", "Finder", "Google Chrome", "LM Studio", "Mail", "Maps",
+                "Messages", "Music", "Notes", "Photo Booth", "Photos", "Preview", "Reminders", "Safari", "Shortcuts", "Slack", "Stickies", "System Settings", "Terminal", "TextEdit", "Wispr Flow", "Xcode", "zoom.us"]
             var screen: [String: Any] = ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n"), "pointer": c["pointer"] as? String ?? ""]
             if c["sight"] as? Bool == false { screen["sight"] = false }
             plan = try brain.plan(request: request, screen: screen,
-                                  history: c["history"] as? [String] ?? [], key: claude ? Brain.onPlan : nil, talk: c["talk"] as? [String] ?? [], heard: c["heard"] as? Bool ?? false)
+                                  history: c["history"] as? [String] ?? [], key: claude ? Brain.onPlan : nil, talk: c["talk"] as? [String] ?? [], heard: c["heard"] as? Bool ?? false, spoken: c["spoken"] as? Bool ?? false)
         } catch {
             print("ERROR    \(name): \(error)")
             tally["error", default: 0] += 1
@@ -112,6 +115,7 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
             if c["expect"] as? String == "ignore" { outcome = ignored ? "ok" : "missed" }
             if c["expect"] as? String == "act", ignored { outcome = "missed" }
             if let word = c["say_contains"] as? String, !plan.say.localizedCaseInsensitiveContains(word) { outcome = "missed" }
+            if let word = c["say_lacks"] as? String, plan.say.localizedCaseInsensitiveContains(word) { outcome = "missed" }
             if let most = c["max_actions"] as? Int, plan.actions.count > most { outcome = "missed" }
         }
         tally[outcome, default: 0] += 1

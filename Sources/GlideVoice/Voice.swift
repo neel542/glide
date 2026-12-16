@@ -14,6 +14,8 @@ public final class Voice {
     public var onLevel: ((Float) -> Void)?
 
     private var asr: AsrManager?
+    private var sharp: (pipeline: CoherePipeline, models: CoherePipeline.LoadedModels)?  // guarded by lock: it loads while the quick model is in use
+    public var isSharp: Bool { lock.withLock { sharp != nil } }
     private var tts: KokoroAneManager?
     private let engine = AVAudioEngine()
     private let lock = NSLock()
@@ -32,7 +34,7 @@ public final class Voice {
 
     public init() {}
 
-    /// Loads both models (from FluidAudio's cache, downloading on first run). Safe to call twice.
+    /// From FluidAudio's cache, downloading on first run. Safe to call twice.
     /// `english`: the English-only speech model, which mixes in no word of another language. If it cannot be fetched, the other one is used.
     /// Loads what is not loaded yet: the model that hears, and with `speaking` the voice that talks (left out, it saves its memory).
     public func prepare(english: Bool = true, speaking: Bool = true) async throws {
@@ -47,6 +49,20 @@ public final class Voice {
             try await manager.loadModels(models)
             asr = manager
         }
+    }
+
+    /// The second, stronger speech model (Cohere Transcribe 2.0 Nano, about 590 MB, fetched once from the speech library's own
+    /// store). It writes the finished thing said, as clean text with no "um" and no false starts; the quick model keeps the live
+    /// words and the pauses. Without it everything works as before, on the quick model alone.
+    public func prepareSharp() async throws {
+        guard !isSharp else { return }
+        let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FluidAudio/Models")
+        let dir = home.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
+        if !FileManager.default.fileExists(atPath: dir.appendingPathComponent(ModelNames.CohereTranscribe.vocab).path) {
+            try await ModelHub.download(.cohereTranscribe2NanoCoreml, to: home)
+        }
+        let loaded = (CoherePipeline(), try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir, model: .transcribe2Nano))
+        lock.withLock { sharp = loaded }
     }
 
     private static func models(english: Bool) async throws -> AsrModels {
@@ -64,7 +80,8 @@ public final class Voice {
     public func transcribe(_ raw: [Float], rate: Double) async throws -> String { try await hear(raw, rate: rate).text }
 
     /// What was said, and each word with the seconds into the clip at which it began and ended.
-    public func hear(_ raw: [Float], rate: Double) async throws -> (text: String, words: [Word]) {
+    /// `sharp`: the finished thing said, so the stronger model writes it when it is loaded (`clean`: without "um" and false starts).
+    public func hear(_ raw: [Float], rate: Double, sharp wanted: Bool = false, clean: Bool = true) async throws -> (text: String, words: [Word]) {
         var samples = try AudioConverter().resample(raw, from: rate)
         // Parakeet rejects clips under its minimum length; a quick tap is padded with silence instead of failing.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
@@ -72,6 +89,12 @@ public final class Voice {
         guard let asr else { throw VoiceError.notPrepared }
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
         let result = try await asr.transcribe(samples, decoderState: &state)
+        // shortcut: one 35 s window of the stronger model; a longer thing said stays with the quick one. Use transcribeLong if that matters.
+        if wanted, let sharp = lock.withLock({ self.sharp }), samples.count <= 35 * 16_000,
+           let r = try? await sharp.pipeline.transcribe(audio: samples, models: sharp.models, language: .english, transcriptMode: clean ? .clean : .verbatim),
+           let timings = r.tokenTimings, Sentences.agree(quick: result.text, sharp: r.text) {
+            return (r.text, buildWordTimings(from: timings).map { ($0.word, $0.startTime, $0.endTime) })
+        }
         return (result.text, buildWordTimings(from: result.tokenTimings ?? []).map { ($0.word, $0.startTime, $0.endTime) })
     }
 

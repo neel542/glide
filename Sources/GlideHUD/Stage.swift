@@ -17,6 +17,8 @@ extension HUDState {
 @MainActor final class Stage {
     let root = CALayer()
     var topInset: CGFloat = 34
+    var target: CGRect?  // what the pointer or a mark is on now, in the layer's own space
+    private var low = false
     var onPill: ((CGRect, Double) -> Void)?
 
     private let glow = CALayer(), line = CAShapeLayer(), bloom = CAShapeLayer()
@@ -200,7 +202,7 @@ extension HUDState {
         return min(max(18, ceil(box.height) + 1), 8 * lineHeight + 1)
     }
 
-    private func layoutPill(duration: Double) {
+    func layoutPill(duration: Double) {
         let rs = rows()
         let pad: CGFloat = stoppable ? 26 : 0  // room at the right end for the stop button, which the window draws
         var w: CGFloat = 44 + pad, h: CGFloat = 44
@@ -213,9 +215,16 @@ extension HUDState {
             h = 26 + qh + th + (rs.isEmpty ? 0 : CGFloat(rs.count) * 18 + 6)
         }
         // laid out at its own size and drawn `size` times larger: `f` is where it shows, for the blur under it
-        let top = CGPoint(x: (root.bounds.width / 2).rounded(), y: root.bounds.height - topInset)
+        var top = CGPoint(x: (root.bounds.width / 2).rounded(), y: root.bounds.height - topInset)
         let half = (w * size / 2).rounded()
-        let f = CGRect(x: top.x - half, y: top.y - h * size, width: half * 2, height: h * size)
+        var f = CGRect(x: top.x - half, y: top.y - h * size, width: half * 2, height: h * size)
+        // What Glide points at or works on lies where the pill would sit: the pill goes to the bottom of the screen, and stays there
+        // until Glide rests, so the thing shown is never under the words about it.
+        if let target, f.insetBy(dx: -24, dy: -24).intersects(target) { low = true }
+        if low {
+            top.y = topInset + h * size
+            f.origin.y = topInset
+        }
         let below = h - 13 - qh - th  // where the title ends and the steps begin
 
         CATransaction.begin()
@@ -328,6 +337,7 @@ extension HUDState {
         CATransaction.setAnimationDuration(0.3)
         recolor()
         CATransaction.commit()
+        if [.idle, .listening, .muted].contains(state) { (target, low) = (nil, false) }  // resting: back to its own place
         layoutPill(duration: 0) // step icons carry the colour
         if activate { fade(root, to: 1, duration: 0.2) }
         if state != .acting { endTyping(reduce: reduce) }
@@ -435,8 +445,8 @@ extension HUDState {
         glow.add(k, forKey: "flash")
     }
 
-    /// A finished task: the orb's rings give way to a drawn check mark, the edge sweeps once and confetti falls from the orb.
-    func finish(reduce: Bool) {
+    /// A finished task: the orb's rings give way to a drawn check mark and the edge sweeps once. With `confetti`, some falls from the orb.
+    func finish(reduce: Bool, confetti burst: Bool) {
         endTyping(reduce: reduce)
         for a in arcs { a.removeAnimation(forKey: "spin") }
         CATransaction.begin(); CATransaction.setAnimationDuration(0.18)
@@ -452,7 +462,7 @@ extension HUDState {
         if reduce { return }
         calm(glow, "breathe")
         sweep()
-        confetti(from: pill.convert(orb.position, to: root))
+        if burst { confetti(from: pill.convert(orb.position, to: root)) }
     }
 
     func level(_ v: CGFloat) {

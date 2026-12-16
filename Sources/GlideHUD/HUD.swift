@@ -101,10 +101,11 @@ public enum PillButton { case stop, mic, muted }
         stage.annotate(r, label: "", seconds: seconds, reduce: reduceMotion)
     }
 
-    /// A task finished well: a check mark in the orb, one sweep of the edge and a short burst of confetti.
-    public func finish() {
+    /// A task finished well: a check mark in the orb and one sweep of the edge. `confetti` adds the burst, kept for the few
+    /// moments that earn it, so it stays a celebration.
+    public func finish(confetti: Bool = false) {
         guard panel?.isVisible == true else { return }
-        stage.finish(reduce: reduceMotion)
+        stage.finish(reduce: reduceMotion, confetti: confetti)
     }
 
     /// The request, shown small and dim above the answer, so question and answer read apart. Empty removes it.

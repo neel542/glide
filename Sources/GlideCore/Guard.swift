@@ -9,17 +9,29 @@ public enum Verdict: Equatable {
 /// Safety rules enforced in code, whatever the model asks for.
 public enum Guard {
     // shortcut: English button words only, so a commit button in another language is not caught; add words per language when one is used
+    /// A control that buys or pays: its name starts with the order to ("Buy Now", "Pay ₹6,699", "Place your order", "Donate").
+    /// Glide never presses one. No question is asked and there is no switch, so a yes cannot buy either; whoever wants that
+    /// otherwise changes it here. A tab, or a product's long title that begins with "Buy", is not a purchase, and neither is
+    /// a name that only holds the word ("Amazon Pay", "Where to buy").
+    public static func buys(role: String, label: String) -> Bool {
+        if ["radiobutton", "tab", "statictext", "heading"].contains(role) || (role != "button" && label.count > 60) { return false }
+        let order = #/(?i)(buy|pay|purchase|donate|order now|(place|complete|confirm|submit) (your |the |my )?(order|purchase|payment))\b/#
+        return label.trimmingCharacters(in: .whitespaces).prefixMatch(of: order) != nil
+    }
+
     public static func click(role: String, label: String) -> Verdict {
+        // choosing a tab or an option sends nothing, and a long link is a title (an article, a product), not a control
+        if ["radiobutton", "tab"].contains(role) || (role == "link" && label.count > 60) { return .allow }
         let commit = #/(?i)\b(send|submit|delete|remove|erase|discard|pay|buy|purchase|checkout|post|publish|tweet|transfer|withdraw|donate|confirm|unsubscribe|uninstall|place order|empty trash|sign out|log out)\b/#
         return label.contains(commit) ? .confirm("This looks like it sends, deletes, pays or posts, and may not be undoable.") : .allow
     }
 
-    /// In System Settings everything is open to Glide but the Mac's own protections: switching one of those waits for a yes.
     /// A check that a person is there (a CAPTCHA) is the person's to pass. Glide never tries, whatever the planner asks and whatever is switched off.
     public static func humanCheck(_ label: String) -> Bool {
         label.contains(#/(?i)verify (that )?you('re| are) (a )?human|i('m| am) not a robot|captcha|human verification/#)
     }
 
+    /// In System Settings everything is open to Glide but the Mac's own protections: switching one of those waits for a yes.
     public static func protection(label: String) -> Verdict {
         let guards = #/(?i)\b(firewall|filevault|gatekeeper|lockdown mode|stolen device|remote login|remote management|screen sharing|file sharing|automatic login|find my)\b/#
         return label.contains(guards) ? .confirm("This changes one of the Mac's own protections.") : .allow

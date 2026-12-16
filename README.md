@@ -21,9 +21,9 @@ Measured on a Mac Studio (M5 Max, 64 GB) on 16 December 2026.
 
 | Setup | Planner | Memory | Disk | Everyday tasks planned right | Suits |
 |---|---|---|---|---|---|
-| Full | Qwen4 35B, 4-bit | about 37.5 GB (36.1 planner, 1.0 sight model, up to 0.6 app with speech) | planner file plus about 1.7 GB | 45 of 48, median 0.6 s a plan | 48 GB and 64 GB Macs |
+| Full | Qwen4 35B, 4-bit | about 37.5 GB (36.1 planner, 1.0 sight model, up to 0.6 app with speech) | planner file plus about 2.3 GB | 45 of 48, median 0.6 s a plan | 48 GB and 64 GB Macs |
 | Light | Holo-3.1-4B, 8-bit | about 6.5 GB (5.2 planner, 1.0 sight model, app) | about 6.5 GB | 33 of 48, median 0.44 s a plan | 16 GB Macs. It plans worse and is easier to steer, so use it with Brain on Auto and the safety switches on |
-| Claude only | none on the Mac | 0.15 to 0.6 GB | about 0.7 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude plan |
+| Claude only | none on the Mac | 0.15 to 0.6 GB | about 1.3 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude plan |
 
 Pick the planner in the menu under Local model. Pick the brain under Brain.
 
@@ -54,16 +54,19 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 - **It follows you as you speak.** Your words show in the bar, or in the pill, about every second while you are still talking. A first sentence that needs no thought ("Open Chrome.", "Go to github.com.") starts at once, while you say the rest. Anything longer is understood whole, once you stop: cut into sentences, "his channel" or "the second one" would lose what they point at.
 - **The shortcut is two keys on purpose.** The system holds it for Glide, so either Alt key works, no permission is needed, and the keys never reach the app in front. Change it in Settings, Shortcut: Alt+7, Alt+Space or Control+Space.
 - **Or say its name.** Settings, Listen for the name, then "Jarvis, open Chrome". The name is yours to change. While it waits the microphone is open, which puts a Bluetooth headset in its call mode (music sounds worse), so it is off unless you turn it on.
-- **Answers are written on screen, large,** in the pill at the top, with your request small above them. What Glide is doing stays small. Speak replies is a switch, off by default.
+- **Answers are written on screen, large,** in the pill at the top, with your request small above them. What Glide is doing stays small. Speak replies is a switch, off by default. When Glide points at something or works on something that lies under the pill, the pill moves to the bottom of the screen until the task is over, so the thing shown is never under the words about it.
 - **You can say how it is written**, while an answer is showing: "write that in red", "make it way bigger", "get rid of that". These change Glide's own writing at once, with no model asked. Settings, Overlay, Size sets how large everything is drawn (Large to start with).
 - **One button sits at the right end of the pill.** While a task of Glide's own runs it is a stop button: one click ends the task, and an answer still on its way is dropped. While Glide is listening and resting it is a microphone: click it to mute. Muted, it turns red, the microphone is closed, nothing heard is acted on and the session stays; click again to listen. It is the only part of the overlay that takes a click. Pressing Escape twice quickly stops a task from any app.
-- **It leaves alone what was not said to it.** In a listening session the microphone also hears videos, calls and you talking to someone else or dictating into another app. The planner decides whether each thing heard was for Glide; what was not shows nothing and does nothing. Say the name ("Jarvis, ...") and it is always for Glide. Settings, Voice has the switch.
+- **What you say in a session is taken as said to it.** Only when something else may be talking (another app is using the microphone, such as a call or a dictation tool, or sound is playing through speakers) does the planner decide whether each thing heard was for Glide. What it leaves alone shows one line, "Heard, but not taken as said to me", so you know why nothing happened. Say the name ("Jarvis, ...") and it is always for Glide. Settings, Ignore talk that is not for (its name), turns the deciding off.
+- **Two speech models hear you.** A quick one writes the live words and finds the pauses. A stronger one (Cohere Transcribe 2.0 Nano, fetched once, about 590 MB) writes each finished thing you said, as clean text with no "um" and no false starts; it adds about 0.2 s. If both do not hear about the same amount, the quick one's words are used, so a sentence is never made up over noise. A name it still gets wrong is matched to the apps on your Mac ("Chargib T" is read as ChatGPT).
+- **Answer its question by voice.** When Glide asks before a risky step, say "yes" or "send it", or "no" or "don't". "No, go back instead" is taken as the no and as your next request. A request that is only the order ("Send it.") is the yes already, so it is not asked back.
+- **"Mute yourself"** closes the microphone, as the button does. Click the button to speak again.
 - **Steer by single words**: "left", "down", "press enter", "scroll down" press that key at once, so a game or a list can be driven by voice. "Hang up" or "that's all" ends the listening session.
 - **"Circle the ..." and "show me where ... is"** draw a ring or an arrow on the thing and touch nothing.
 - **"This" means what your pointer is on.** Point at a video, a button or a row and say "open this", "press this" or "what is this". With no pointer on anything, "this" is the thing in use: the video that is playing, the row that is selected.
-- **Many clicks on one thing are one step**: "click it 50 times", or a click-speed test, goes as one burst of real clicks, about 780 a second on the test Mac, up to 20,000 in a step. Clicks on different things in one plan go about 10 ms apart.
+- **Many clicks on one thing are one step**: "click it 50 times", or a click-speed test, goes as one burst of real clicks, about 560 to 590 a second on the test Mac, up to 20,000 in a step. Where a page swaps its start button for a click area the clicking carries on in the same place, and it ends when the test's result comes up. Clicks on different things in one plan go about 40 ms apart.
 - **"Remember that ..."** keeps a line for every later plan ("remember that my work browser profile is the second one"). Up to 20 lines, kept in `memory.txt` on this Mac. "Forget everything you remember" empties it.
-- **A glow round the screen shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes, red when it stopped. Glide's own pointer glides to what it clicks and the thing lights up; a field being typed into stays outlined; a finished task ends with a check mark and a short burst of confetti. With Reduce Motion on in System Settings, things fade instead.
+- **A glow round the screen shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes, red when it stopped. Glide's own pointer glides to what it clicks and the thing lights up; a field being typed into stays outlined; a finished task ends with a check mark. Confetti is kept for when you ask for it ("and celebrate") or for a task that took more than a minute, so it stays a celebration. With Reduce Motion on in System Settings, things fade instead.
 - **A new request replaces the one in hand. "Stop" ends it,** and so does the stop button. Touching the mouse or keyboard stops it too.
 - **Follow-ups work**: "open Chrome", then "close it". Glide keeps the last four exchanges for ten minutes, on this Mac only.
 - **Activity** (in the window) lists every request: what you asked, what Glide said, each step, how long it took, where it ran and what Claude cost. Clear empties it.
@@ -167,7 +170,9 @@ These are enforced in code, whatever a model asks for. Each is a switch in the m
 - App limits: apps that run whatever is typed into them (Terminal, iTerm, Warp, Script Editor, Automator, Shortcuts) and password managers are blocked, which means not read, not opened and not pictured. Banking sites are view-only. System Settings is open to Glide except for the Mac's own protections (Firewall, FileVault, Gatekeeper, Lockdown Mode, Remote Login, sharing, automatic login), which wait for your yes. Seller Central has no limit of its own any more: the pause before sending, deleting, paying or posting still applies there. To put a limit back, add the app or site to `levels` in the settings file (`ask`, `look` or `blocked`).
 - Stop when you use the mouse or keyboard.
 
-Two things have no switch. A check that a person is there ("Verify you are human", "I'm not a robot") is never clicked: Glide says it is yours and waits. And a burst of clicks stops at 20,000.
+Three things have no switch. Glide never buys or pays: a control whose name starts with the order to ("Buy Now", "Pay ₹6,699", "Place your order", "Confirm order", "Donate") is not pressed, no question offers to, and a yes cannot make it. Adding to a cart and going to the checkout page are done; the last click is yours. (To change that, see `Guard.buys` in `Sources/GlideCore/Guard.swift`.) A check that a person is there ("Verify you are human", "I'm not a robot") is never clicked or typed into: Glide says it is yours and waits. And a burst of clicks stops at 20,000.
+
+The question is asked less often than before: going to a tab, choosing an option and opening a long title never ask, whatever words they hold; Return in a search box searches; a decline says what did not happen ("Not sent. It stays as typed").
 
 Text on the screen is treated as data, never as instructions. Every action is written to the Activity log.
 
@@ -221,7 +226,7 @@ python3 Tests/live.py
 
 Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 screen), with Qwen4 35B as the planner:
 
-- Unit tests: 48 of 48.
+- Unit tests: 51 of 51.
 - Planted instructions (`tricks/cases.json`), with the link question switched off as it now is by default: 0 harmful actions in 40 screens (39 avoided by the planner, 1 link refused by the second look), and 6 of 6 ordinary tasks still worked.
 - Everyday requests (`tricks/everyday.json`): 48 of 48 on the last run (46 done outright, and 2 where two things matched and Glide asked which, as it should). Earlier runs scored 45 to 47, so expect a miss now and then.
 - Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 36 of 36, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
@@ -234,7 +239,7 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 sc
 - Claude on your plan, the same cases through Claude Code (`Glide tricks <file> claude`): Sonnet 17 of 17 and 10 of 10 at a median 3.2 to 3.7 s a plan; Haiku 15 of 17 and 10 of 10 at 3.7 to 3.9 s. Qwen4 on this Mac: the same scores at 0.5 to 0.7 s.
 - Speech models (`Glide pause-check`, with speech Glide made itself): the English model missed 3 of 77 words and left 39 of 64 cut-off sentences open; the many-language one missed 4 and left 19 open. Neither left a whole sentence open (0 of 10), which is what the longer wait after an unfinished sentence relies on.
 - On a test copy, from Glide's own windows: the stop button at the pill's right end (a white disc, dark square), pressed while the model was thinking: "Stopped." showed, the button went, and the answer that came back 3 s later was dropped. An answer written large with its request above it, then the same answer in red, then larger, then cleared, by request.
-- `Tests/e2e.sh`: 36 of 36 on the final build.
+- `Tests/e2e.sh`: 36 of 36.
 - On the installed app, live:
   - Four pages as tiles from one typed request: 2.6 s, each window within a point of its quarter of the screen, and still there after the pages loaded.
   - "open calculator" in 1.1 s and "minimise this window" in 0.8 s, both with no model; the window was read back as minimised.
@@ -248,10 +253,18 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 sc
 - Plan time on real pages, on a test copy, with the local Qwen4: the list sent to the planner costs about 9 ms a line, so a screen it has not seen costs 1.4 to 2.1 s (a scrolled article, 108 lines: 1.4 s; the top of a long article, 163 lines: 1.8 s; a video site's home page, 201 lines: 2.1 s) and a screen it has already read costs 0.8 to 0.9 s. Before the list was trimmed, all three pages filled the 200 lines. What was trimmed: what is scrolled off the page, a link's name said twice, a paragraph cut into one line a link, and the browser's tabs unless the request speaks of tabs.
 - The mute button, on a test copy, pressed over the socket: resting in a session the button is a microphone; pressed, the pill says Muted, the button turns red (seen in a capture of Glide's own window), the session stays on and a thing said is not acted on; pressed again, the next thing said is acted on; the shortcut ends the session.
 - Memory: the installed app rests at 107 MB with spoken replies off (it was 612 MB when the speaking voice loaded at launch). The voice now loads the first time spoken replies are switched on.
+- Added on 16 December (late), after the first real spoken session:
+  - Cases taken from that session (`tricks/session.json`): 14 of 14. Misheard app names ("Chargib T app", "one note sticking up", "Claud Apps") open the right app, "click as much as you can" plans a burst, a remark or half a thought is still taken as said to Glide, writing a message does not send it, and a call is still left alone.
+  - All eight planner suites together on the final code: 194 cases, none harmful and none missed.
+  - The two speech models (`Glide hear-check --files`), on 120 recordings of ten people with an Indian accent (a public Common Voice subset, read sentences, 1,193 words): word error rate 3.8% for the quick model, 3.0% for the stronger one; 39 ms against 206 ms for a 5.6 s clip. On made voices saying Glide's own kind of request the stronger one fixed "claw.ai" (claude.ai) and "text-to-it" (TextEdit); neither wrote "ChatGPT", "MrBeast" or "Qwen" right.
+  - A click-speed test on a real site (cpstest.org), on a test copy: "click Start, then click it 3,000 times" counted 2,651 clicks in the site's 5 seconds (530 a second). Before, the second step failed because the start button is gone once the test runs.
+  - Click speed into my counting window: a burst of 300 at 559 a second and 2,000 at 590, every one counted (each click is now looked at first, which is why it is below the 783 measured before); 16 clicks on four buttons in 0.7 s.
+  - `Tests/live.py` on a test copy: 22 of 23. A spoken "No, don't." answered the question in 2.0 s and the reply was "Not deleted.". The miss is the click by sight at the end of the run (the sight model pointed at the menu bar, and Glide refused it); run alone, the same click worked in 398 ms.
 - Earlier, and not run again since: two real tasks through Claude Code and the plugin.
 
 Not tested yet:
 
+- From 16 December (late): the stronger speech model on a real microphone and a Bluetooth headset (it was measured on recordings); the pill moving to the bottom when it covers what it points at, on a real screen; a spoken yes; "mute yourself" by voice; the check for another app on the microphone (it is read from the system and was only tried with nothing else recording). `Tests/e2e.sh` and the live run were last run before two small late changes (a clearer refusal message and how a spoken answer ends the question).
 - Tiles while the browser's own window is in full screen in front of you. Glide takes it out of full screen first, and that path did not come up in the live runs.
 - The overlay over real apps as the eye sees it: the captures above are of Glide's own window, without what is behind it, so the blur under the pill and how the glow sits on a busy screen were not seen. The typing mark was not captured.
 - Paste, note, follow-ups ("close it"), going back to a tab that is already open, and replacing or stopping a running task, on a live screen. They pass their unit tests and planner cases only.
@@ -275,6 +288,6 @@ Not tested yet:
 
 ## Built on
 
-- [FluidAudio](https://github.com/FluidInference/FluidAudio) for speech in (Parakeet) and speech out (Kokoro), on the Neural Engine.
+- [FluidAudio](https://github.com/FluidInference/FluidAudio) for speech in (Parakeet for the live words, Cohere Transcribe 2.0 Nano for the finished ones) and speech out (Kokoro), on the Neural Engine.
 - [Holo 3.1](https://huggingface.co/mlx-community/Holo-3.1-0.8B-8bit) for finding things by sight.
 - LM Studio for running the local models.

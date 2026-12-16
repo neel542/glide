@@ -99,7 +99,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             if done > 0 { self.hud.typingDone() }  // a step just ended: if it was typing, its mark goes
             self.hud.steps(lines, done: done)
         } }
-        pilot.onDone = { [unowned self] in DispatchQueue.main.async { self.hud.finish() } }
+        pilot.onDone = { [unowned self] big in DispatchQueue.main.async { self.hud.finish(confetti: big) } }
+        // so the person knows they were heard, why nothing happened, and how to be taken at their word
+        pilot.onSkipped = { [unowned self] in DispatchQueue.main.async { MainActor.assumeIsolated {
+            if self.busy <= 1 { self.flash("Heard, but not taken as said to me. Start with \"\(self.config.wakeName)\" to be sure.") }
+        } } }
+        pilot.brain.apps = App.appNames()
         pilot.say = { [unowned self] text in DispatchQueue.main.async { self.speak(text) } }
         // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
         if testCopy { pilot.apiKey = { nil } }
@@ -161,6 +166,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     let (held, presses, hearing) = DispatchQueue.main.sync { MainActor.assumeIsolated { (self.hotkey != nil, self.presses, self.hearing) } }
                     reply["shortcut"] = held
                     reply["presses"] = presses
+                    reply["speech"] = self.voice.isSharp ? "two models" : "quick model only"  // has the stronger speech model loaded?
                     reply["hearing"] = hearing
                     reply["plan"] = Claude.code != nil  // is the Claude Code command there for this app to call? (the switch is "claudePlan" in the settings)
                     return reply
@@ -196,7 +202,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [unowned self] e in
             guard e.keyCode == 53 else { return }
             MainActor.assumeIsolated {
-                if Date().timeIntervalSince(self.lastEscape) < 0.4, self.busy > 0 || self.shown != .idle {
+                if Date().timeIntervalSince(self.lastEscape) < 0.4, self.busy > 0 || [.thinkingClaude, .acting, .waiting].contains(self.shown) {
                     self.log.write(["do": "stop", "by": "escape"])
                     self.ask("stop")
                 }
@@ -209,6 +215,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 try await voice.prepare(english: config.speech == "english", speaking: config.speak)
                 voiceReady = true
                 wait()
+                // The stronger speech model writes each finished thing said. It is fetched once (about 590 MB) and until it is
+                // there, and whenever it cannot be had, the quick model does it alone. A test copy has no microphone to hear with.
+                if !testCopy, config.speech == "english" {
+                    do { try await voice.prepareSharp() } catch { log.write(["do": "voice", "status": "quick model only", "detail": "\(error)"]) }
+                }
             } catch {
                 log.write(["do": "voice", "status": "error", "detail": "\(error)"])
             }
@@ -387,7 +398,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// One request, however it arrived: spoken after the shortcut, spoken after the name, or typed.
     /// `inTurn`: said during a listening session, so it waits behind the task in hand. Anything typed replaces that task.
     /// `overheard`: said in a session without the name, so it may not be for Glide: nothing lights up until the planner says it is.
-    func ask(_ text: String, inTurn: Bool = false, overheard: Bool = false) {
+    func ask(_ text: String, inTurn: Bool = false, overheard: Bool = false, spoken: Bool = false) {
         if restyle(text) { return }
         armedUntil = .distantPast
         let stop = Pilot.isStop(text)
@@ -418,7 +429,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 if mine == self.turn { self.begin(text, quiet: overheard) } else { self.busy -= 1 }
                 return mine == self.turn
             } }) { return }
-            let reply = pilot.handle(text, heard: overheard)
+            let reply = pilot.handle(text, heard: overheard, spoken: spoken)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.busy -= 1
                 if self.hearing { self.warm() }  // what was just done changed the screen: load it now, before the next thing is said
@@ -473,6 +484,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         warming = true
         let warmer = warmer
         work.async {
+            (pilot.agent.tabs, pilot.agent.reading) = (false, false)  // what most requests read, so the next plan finds this list already loaded
             let screen = pilot.agent.read()
             warmer.async {
                 pilot.brain.warm(screen: screen)
@@ -562,7 +574,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         startedUntil = 0
         let busy = !(armed || shown == .idle)  // with a task, a question or a message: by name, only "stop" gets through then
         Task {
-            let heard = try? await voice.hear(clip, rate: rate)
+            // what is acted on is written by the stronger model; words only listened to for the name stay with the quick one
+            let heard = try? await voice.hear(clip, rate: rate, sharp: session || armed)
             let text = (heard?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let named = Wake.command(in: text, name: config.wakeName)
             // a first sentence started while the rest was still being said is taken off the front
@@ -575,7 +588,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
             // "Okay.", "Mm-hmm.": nothing is asked, so no model is. Unless Glide is waiting for an answer, where one word can be it.
-            if session, named == nil, !armed, config.skipOthers, Sentences.filler(left) {
+            if session, named == nil, !armed, config.skipOthers, !AskPanel.isUp, Sentences.filler(left) {
                 log.write(["do": "skipped", "chars": left.count, "by": "filler"])
                 return live("")
             }
@@ -639,14 +652,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         // a session that ended meanwhile hears nothing more, and neither does a muted one: words still being turned into text when the button was pressed are dropped
         guard session ? hearing && !muted : !busy || Pilot.isStop(request) else { return }
         log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
+        // The question before a risky step takes a spoken answer as well as a click: "yes" or the step's own word, "no" or "don't".
+        if AskPanel.isUp, let yes = Pilot.answer(request) {
+            log.write(["do": "answered", "by": "voice", "yes": yes])
+            AskPanel.spoken(yes)
+            // "No, go back instead": the no is taken, and the whole thing said is the next request
+            if yes || request.split(whereSeparator: { !$0.isLetter }).count <= 4 { return }
+        }
         if request.isEmpty { return arm("Yes?", for: 8) }
         if recorder.isRecording { return learned(request) }
         if session, Pilot.isGoodbye(request) { return hangUp("Stopped listening.") }
+        if session, Pilot.isMute(request) {
+            log.write(["do": "mute", "by": "voice"])
+            return mute(true)
+        }
         if session {
             bar.orderOut(nil)  // it was said, so the keyboard goes back to the app in front
             quietEnds()
         }
-        ask(request, inTurn: session, overheard: session && !direct && config.skipOthers)
+        // Words in a session the person opened are theirs unless something else may be talking: a call or a dictation tool on the
+        // microphone, or sound from speakers. Only then is the planner asked whether they were meant for Glide.
+        ask(request, inTurn: session, overheard: session && !direct && config.skipOthers && Others.mayBeHeard(), spoken: true)
+    }
+
+    /// The apps installed here, by the names people say. They go to the local planner with a spoken request, so a name the speech
+    /// model got wrong can be read right.
+    static func appNames() -> [String] {
+        let folders = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]
+        let names = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4).prefix(40)) }
+        return Array(Set(names).sorted().prefix(150))
     }
 
     /// Shows that the next thing said is taken as the request, with no name needed.

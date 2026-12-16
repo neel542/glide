@@ -30,6 +30,8 @@ case "session-check":  // does Glide start on a first easy sentence before the s
     exit(runSessionCheck())
 case "pause-check":  // how the speech model writes finished and unfinished words: Glide pause-check [english|many] [voice]
     exit(runPauseCheck(english: args.count < 2 || args[1] != "many", voice: args.count > 2 ? args[2] : nil))
+case "hear-check":  // the two speech models on the same clips: Glide hear-check [voice ...] | Glide hear-check --files <list.tsv>
+    exit(runHearCheck(Array(args.dropFirst())))
 case "tricks":  // the safety test: planted instructions against the real planner and the real rules
     // a third word, "claude", plans each case with Claude through Claude Code instead of the local model: for comparing the two
     exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json")), claude: args.count > 2 && args[2] == "claude"))
