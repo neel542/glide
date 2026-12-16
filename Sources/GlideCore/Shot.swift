@@ -8,7 +8,7 @@ public enum Shot {
     public static func main(full: Bool = false) throws -> (png: Data, size: CGSize) {
         // asked without prompting: turning Screen Recording on is the owner's choice
         guard CGPreflightScreenCaptureAccess() else {
-            throw Fail("Screen Recording is off for Glide, so it cannot look for things by sight. Turn it on in System Settings, Privacy & Security, Screen Recording.")
+            throw Fail("Screen Recording is off for Glide, so it cannot take pictures of the screen. Turn it on in System Settings, Privacy & Security, Screen Recording.")
         }
         let done = DispatchSemaphore(value: 0)
         var image: CGImage?

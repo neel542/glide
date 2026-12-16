@@ -11,11 +11,18 @@ public struct Recipe: Codable {
 
 public final class Recipes {
     let file: URL
-    public private(set) var all: [Recipe] = []
+    // The menu counts recipes on the main thread while a task saves one on its own, so every touch takes the lock.
+    private let lock = NSLock()
+    private var items: [Recipe] = []
+    public var all: [Recipe] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
 
     public init(file: URL) {
         self.file = file
-        all = (try? JSONDecoder().decode([Recipe].self, from: Data(contentsOf: file))) ?? []
+        items = (try? JSONDecoder().decode([Recipe].self, from: Data(contentsOf: file))) ?? []
     }
 
     static func tidy(_ s: String) -> String {
@@ -100,13 +107,17 @@ public final class Recipes {
     }
 
     public func save(_ recipe: Recipe) {
-        all.removeAll { $0.trigger.caseInsensitiveCompare(recipe.trigger) == .orderedSame }
-        all.append(recipe)
+        lock.lock()
+        items.removeAll { $0.trigger.caseInsensitiveCompare(recipe.trigger) == .orderedSame }
+        items.append(recipe)
+        lock.unlock()
         write()
     }
 
     public func used(_ index: Int) {
-        all[index].uses += 1
+        lock.lock()
+        if items.indices.contains(index) { items[index].uses += 1 }
+        lock.unlock()
         write()
     }
 

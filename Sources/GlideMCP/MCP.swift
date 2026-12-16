@@ -44,9 +44,13 @@ private let tools: [[String: Any]] = [
         {"do":"open_url","url":"https://..."}  {"do":"open_app","name":"Notes"}  {"do":"key","keys":"cmd+l"}
         {"do":"click","id":"e7"}  {"do":"click","target":"described thing, found by sight"}
         {"do":"type","id":"e3","text":"..."}  {"do":"wait_for","what":"..."}  {"do":"ask_user","question":"..."}
+        {"do":"paste","text":"a\tb\nc\td"} (at the cursor; tabs and new lines fill a table, and it never presses Return)
+        {"do":"open_tiled","urls":"https://a https://b"} (two to six pages, a browser window each, side by side)
+        {"do":"window","to":"full_screen | leave_full_screen | minimize | close | hide_others"}  {"do":"screenshot"} (saved to the Desktop)
         Prefer open_url and keyboard shortcuts; use ids from the latest get_screen; use "target" only when there is no id. \
-        Pass the user's own words as "request". Result status: done, denied, declined, ask_user, error, interrupted or busy, \
-        with one result per step. "denied" or "declined" means the human or a safety rule said no: do not retry it or work around it. \
+        Pass the user's own words as "request". Result status: done, denied, declined, ask_user, error, interrupted, cancelled or busy, \
+        with one result per step. "denied" or "declined" means the human or a safety rule said no, and "cancelled" that they said stop: \
+        do not retry it or work around it. \
         The app pauses for the human before anything that sends, deletes, pays or posts, and refuses password fields.
         """,
         "inputSchema": [

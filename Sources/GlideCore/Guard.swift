@@ -30,12 +30,13 @@ public enum Guard {
 
     // shortcut: a single-line chat box is only caught in the apps and sites on Config.returnSends; add an app there when one is missed
     public static func key(chord: String, focusedRole: String?) -> Verdict {
-        let k = chord.lowercased().replacingOccurrences(of: " ", with: "")
-        let isReturn = k.hasSuffix("return") || k.hasSuffix("enter")
-        if isReturn, k.contains("cmd") || focusedRole == "textarea" {
+        // judged as the keys that will really be pressed, so "command+delete" and "Meta + Return" count like "cmd+delete"
+        guard let (code, flags) = Keys.parse(chord) else { return .allow }  // an unknown chord is never pressed
+        let cmd = flags.contains(.maskCommand)
+        if code == 36, cmd || focusedRole == "textarea" {
             return .confirm("In a message box this can send the message.")
         }
-        if k.contains("cmd"), k.hasSuffix("delete") || k.hasSuffix("backspace") {
+        if cmd, code == 51 || code == 117 {
             return .confirm("This shortcut can delete things.")
         }
         return .allow

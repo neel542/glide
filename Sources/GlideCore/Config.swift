@@ -92,13 +92,18 @@ public struct Config: Codable {
     }
 
     /// The strictest level that matches the app or the site it is showing.
+    /// Apps that run whatever is typed into them. Blocked unless `levels` names the app itself, so a settings file saved by an older version is covered too.
+    static let runsCode = ["Terminal", "iTerm", "iTerm2", "Warp", "Ghostty", "kitty", "Alacritty", "Hyper", "Script Editor", "Automator", "Shortcuts"]
+
     public func level(app: String, host: String?) -> String {
         guard appLimits else { return "normal" }
         let order = ["normal", "ask", "look", "blocked"]
-        var best = 0
+        var best = 0, named = false
         for (key, lvl) in levels where Config.fits(key, app: app, host: host) {
             best = max(best, order.firstIndex(of: lvl) ?? 0)
+            named = named || key.caseInsensitiveCompare(app) == .orderedSame
         }
+        if !named, Config.runsCode.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame }) { best = 3 }
         return order[best]
     }
 }

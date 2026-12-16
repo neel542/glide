@@ -241,9 +241,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         s.spentToday = spent
         status = s
         fit()
-        let brain = pilot.brain
+        let brain = pilot.brain, url = config.localURL
         DispatchQueue.global().async {  // asks LM Studio, which takes half a second when it is not running
-            let models = brain.models()
+            let models = brain.models(at: url)
             DispatchQueue.main.async { MainActor.assumeIsolated { if self.status.models != models { self.status.models = models } } }
         }
     }
@@ -314,7 +314,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func ask(_ text: String) {
         armedUntil = .distantPast
         // A new request replaces the one in hand, and "stop" only ends it.
-        if busy > 0 || shown == .thinkingClaude { pilot.cancel() }
+        // (an AI app driving Glide over the socket shows as acting or waiting with nothing of Glide's own running)
+        if busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown) { pilot.cancel() }
         if Pilot.isStop(text) {
             let pilot = pilot!
             work.async { pilot.forgetQuestion() }
@@ -399,7 +400,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// Something was just said near the microphone. It is turned into text on this Mac, and dropped unless it starts with the name.
     func heard(_ clip: [Float], _ rate: Double) {
         let armed = Date() < armedUntil
-        guard config.wake, armed || shown == .idle else { return }  // busy with a task, a question or a message
+        guard config.wake else { return }
+        let busy = !(armed || shown == .idle)  // with a task, a question or a message: only "stop" gets through then
         Task {
             let text = ((try? await voice.transcribe(clip, rate: rate)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let request = text.isEmpty ? nil : armed ? text : Wake.command(in: text, name: config.wakeName)
@@ -409,7 +411,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 overheard = text
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": request != nil])
             }
-            guard let request else { return }
+            guard let request, !busy || Pilot.isStop(request) else { return }
             log.write(["do": "heard", "by": "name", "chars": request.count])
             if request.isEmpty { return arm("Yes?", for: 8) }
             if recorder.isRecording { return learned(request) }
@@ -494,7 +496,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         hud.text("Waiting for your OK")
         speak("I need your OK.")
         let r = AskPanel.ask("Glide wants to: \(ask.what)", ask.why + (front.map { "\n\nIn: \($0)" } ?? ""), alwaysFor: ask.site)
-        log.write(["do": "asked", "what": ask.what, "allowed": r.yes, "held_keyboard": r.key])
+        log.write(["do": "asked", "why": ask.why, "allowed": r.yes, "held_keyboard": r.key])  // the reason, not the words: those can be the secret itself
         if r.yes, r.always, let site = ask.site, !config.trustedHosts.contains(site) {
             config.trustedHosts.append(site)
             save()
@@ -606,7 +608,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         add("Brain").submenu = brain
 
         let models = NSMenu()
-        let offered = pilot.brain.models()
+        let offered = pilot.brain.models(at: config.localURL)
         if offered.isEmpty { add("LM Studio is not running", to: models) }
         for id in offered { add(id, #selector(pickModel), to: models, checked: config.plannerModel == id, value: id) }
         add("Local model").submenu = models

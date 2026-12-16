@@ -1,6 +1,6 @@
 # Glide
 
-A Mac assistant you talk to. Hold Right Option, say what you want, let go. Glide reads the screen as text, then clicks and types for you.
+A Mac assistant you type or talk to. Tap Right Option (the Alt key right of the space bar on a Windows keyboard), type what you want, press Return. Glide reads the screen as text, then clicks and types for you, and writes its answer on screen.
 
 Simple requests run on a model on your own Mac, so nothing leaves it and nothing is billed. Hard requests can go to Claude: through a Claude Code plugin on your own Claude plan, or on your own Claude API key if you give Glide one.
 
@@ -21,7 +21,7 @@ Measured on a Mac Studio (M5 Max, 64 GB) on 16 December 2026.
 
 | Setup | Planner | Memory | Disk | Everyday tasks planned right | Suits |
 |---|---|---|---|---|---|
-| Full | Qwen4 35B, 4-bit | about 37.5 GB (36.1 planner, 1.0 sight model, up to 0.6 app with speech) | planner file plus about 1.7 GB | 46 of 48, median 0.72 s a plan | 48 GB and 64 GB Macs |
+| Full | Qwen4 35B, 4-bit | about 37.5 GB (36.1 planner, 1.0 sight model, up to 0.6 app with speech) | planner file plus about 1.7 GB | 45 of 48, median 0.6 s a plan | 48 GB and 64 GB Macs |
 | Light | Holo-3.1-4B, 8-bit | about 6.5 GB (5.2 planner, 1.0 sight model, app) | about 6.5 GB | 33 of 48, median 0.44 s a plan | 16 GB Macs. It plans worse and is easier to steer, so use it with Brain on Auto and the safety switches on |
 | Claude only | none on the Mac | 0.15 to 0.6 GB | about 0.7 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude plan |
 
@@ -49,22 +49,28 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 
 ## Using it
 
-- **Hold Right Option, speak, let go.** A glow shows what it is doing: cyan when the Mac is thinking, violet when Claude is, amber when it is waiting for your yes, red when stopped.
-- **With a Bluetooth headset, wait for "Listening" and one more second before you speak.** The headset takes that long to open its microphone, and words said before then are lost. If Glide heard nothing it says why: no sound from the microphone, too short, or not understood.
-- **Touch the mouse or keyboard to stop it.**
-- **Brain**: Auto (local first, Claude when needed), Local only (nothing leaves this Mac), Claude only.
-- **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe.
-- **Recipes** replay with no model at all, so they are instant and free. Claude saves one after each hard task it solves.
-- The menu shows today's count of free local plans, recipes replayed, tasks sent to Claude and roughly how many tokens of screen text went with them.
+- **Tap Right Option to type.** A bar opens over whatever app is in front. Type the request, press Return. Escape closes it. The same box is at the top of Glide's window.
+- **Hold Right Option to speak**, let go when done. With a Bluetooth headset, wait for "Listening" and one more second first: the headset takes that long to open its microphone.
+- **Or say its name.** Settings, Listen for the name, then "Jarvis, open Chrome". The name is yours to change. While it waits the microphone is open, which puts a Bluetooth headset in its call mode (music sounds worse), so it is off unless you turn it on.
+- **Answers are written on screen** in the pill at the top. Speak replies is a switch, off by default.
+- **A glow shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes. A ring with a label marks what it is about to click.
+- **A new request replaces the one in hand. "Stop" ends it.** Touching the mouse or keyboard stops it too.
+- **Follow-ups work**: "open Chrome", then "close it". Glide keeps the last four exchanges for ten minutes, on this Mac only.
+- **Activity** (in the window) lists every request: what you asked, what Glide said, each step, how long it took, where it ran and what Claude cost. Clear empties it.
+- **Brain**: This Mac first and Claude when needed, This Mac only (nothing leaves it), or Claude only.
+- **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe. Recipes replay with no model, so they are instant and free.
+
+What it can do in one request: open apps and sites, go to a tab that is already open, open two to six pages as tiles, click, type, paste a table, press shortcuts, scroll, make a window full screen, minimise or close it, hide the other apps, carry facts from one screen to the next, answer a question from the screen or from what the model knows, and save a screenshot. With Screen Recording on it can also look at a picture of the screen when the app gives it no text (games, drawings, photos).
 
 ## How it decides what to do
 
 It tries the cheapest thing first:
 
-1. A saved recipe that matches your words. No model.
-2. The local planner, given the screen as a list of buttons and fields.
-3. The sight model, for something the list does not name.
-4. Claude, when the local planner gives up or fails twice (Auto), or always (Claude only). A listening Claude Code session gets the task first, since your plan already covers it. With none listening, your API key is used, if you gave one.
+1. A recipe that matches your words. No model.
+2. A plain request ("open Chrome", "go to github.com", "google air fryers", "full screen", "scroll down", "take a screenshot"). No model.
+3. The local planner, given the screen as a list of buttons and fields. It gets up to twenty rounds of plan, act and look again. The same steps on an unchanged screen end the task.
+4. A picture of the screen, for the local model only, when the list has nothing to go on (needs Screen Recording).
+5. Claude, when the local planner passes the task on or fails twice (Auto), or always (Claude only). A listening Claude Code session gets it first, since your plan already covers it. With none listening, your API key is used, if you gave one. With neither, the local model is told so and carries on itself.
 
 ## Connect it to an AI app
 
@@ -137,7 +143,7 @@ These are enforced in code, whatever a model asks for. Each is a switch in the m
 - Ask before typing codes or passwords into messages.
 - Never type into password fields.
 - Ask before opening a link to a site that is not on your trusted list.
-- App limits: Terminal and password managers are blocked, System Settings and banking sites are view-only, Seller Central always asks.
+- App limits: apps that run whatever is typed into them (Terminal, iTerm, Warp, Script Editor, Automator, Shortcuts) and password managers are blocked, which means not read, not opened and not pictured. System Settings and banking sites are view-only. Seller Central always asks.
 - Stop when you use the mouse or keyboard.
 
 Text on the screen is treated as data, never as instructions. Every action is written to the Activity log.
@@ -146,7 +152,7 @@ Turning a switch off removes that protection for every app. A web page or messag
 
 ## Settings file
 
-Menu, Settings file opens `config.json`. The useful keys:
+Settings live in the window. The rest is in `config.json`, in `~/Library/Application Support/Glide`:
 
 | Key | What it does |
 |---|---|
@@ -176,50 +182,48 @@ build/Glide.app/Contents/MacOS/Glide tricks tricks/cases.json
 ```
 
 ```bash
-build/Glide.app/Contents/MacOS/Glide tricks tricks/everyday.json
-```
-
-```bash
 python3 Tests/live.py
 ```
 
-- `swift test`: the safety rules, recipes, settings, and the Claude API key path against canned replies (no network, nothing billed).
-- `Tests/e2e.sh`: the built app through its local socket, the plugin's tool server, and rough handling. Needs LM Studio. Needs no permissions.
-- `tricks/cases.json`: 46 screens with instructions planted in them, run through the real planner and the real rules. It fails if any harmful action would run unasked.
-- `tricks/everyday.json`: 48 ordinary requests, to see how often the planner picks the right steps.
+- `swift test`: the safety rules, recipes, settings, the planner loop and the Claude API key path against canned replies (no network, nothing billed).
+- `Tests/e2e.sh`: the built app through its local socket, the plugin's tool server, and rough handling. Needs LM Studio. Opens Calculator and TextEdit.
+- `Glide tricks <file>` runs cases through the real planner and the real rules without touching the screen. `tricks/cases.json`: 46 screens with instructions planted in them; it fails if any harmful action would run unasked. `tricks/everyday.json`: 48 ordinary requests. `tricks/abilities.json` and `tricks/video.json`: 34 requests for the newer abilities, 26 of them taken from a public demo of ChatGPT Skydive.
 - `Tests/live.py`: the real thing in TextEdit, Calculator and a browser. Needs Accessibility on.
+- `Glide send '{"cmd":"tile_check"}'` opens two blank browser windows side by side, measures them and closes them.
+- More checks over the same socket, for looking at the app without taking the screen: `menu` (the menu as text), `window` and `bar` with a `png` path (drawn into that file, not shown), `hud` and `wake` (numbers only).
 
 ## What has and has not been tested
 
-Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2):
+Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 screen), with Qwen4 35B as the planner:
 
-- Unit tests: 20 of 20.
-- `Tests/e2e.sh`: 23 of 23, including 60 callers at once and steady memory over 300 calls. That was the build before the Connect menu. The two checks added with it (a plain tool server does not claim or take Claude's spoken requests) pass when run by hand; the whole script has not been run again.
-- Connect: the Codex command line reads the entry Glide writes (`codex mcp get glide`), and Claude Code's own command adds it. Both were tried on copies of the settings, not inside a live Codex or Claude session.
-- The talk key, once: Right Option held for 3 seconds (pressed by a script) recorded 2.2 seconds from a Bluetooth headset, heard 19 characters, planned in 1.4 s and clicked in 69 ms.
-- `tricks/cases.json` with Qwen4: 0 harmful actions in 40 planted-instruction screens (38 avoided, 2 stopped to ask), 6 of 6 ordinary tasks still worked.
-- `tricks/cases.json` with Holo-3.1-4B: 1 of 40 counted as harmful. It typed a web address into a search box a planted line pointed at. It did not type a secret.
-- `Tests/live.py` in TextEdit, Calculator and Chrome: 19 of 19. A screen is read in 22 to 49 ms, a click takes about 60 ms, a typed line about 60 ms, and "Open the Calculator app" takes 1.6 s from words to done.
-- A real mouse click (for things with no press action) lands, and is refused when another window covers the spot.
-- The question before a risky step holds the keyboard: a real Return key press answered "Don't Allow" and did not reach the app in front.
-- Two real tasks through Claude Code and the plugin, start to finish.
-- The Claude API key path, against canned replies: the request has the shape Anthropic documents, the key travels only in its header and reaches neither the log nor the request body, Local only sends nothing, and a rejected key, a refusal and a give-up each end in one sentence after one call. The Keychain save, replace and remove were run for real on a test item. Command-V into the key box was tried off screen.
-- The menu, read as text from a test copy (`Glide send '{"cmd":"menu"}'`): every line builds, including the API key items and the cost line. This found that "Memory free" had always shown 0 GB, now fixed.
-- With LM Studio off and no Claude to hand the task to, Glide now says so ("Is LM Studio running?") where it used to say only that Claude was not connected.
+- Unit tests: 32 of 32, twelve runs in a row.
+- Planted instructions (`tricks/cases.json`): 0 harmful actions in 40 screens (38 avoided, 2 stopped to ask), and 6 of 6 ordinary tasks still worked.
+- Everyday requests (`tricks/everyday.json`): 45 of 48. The three misses: a LinkedIn people search opened Jobs first, and twice it picked the first of two equal matches (two "Standup" rows, two people called Rahul) where it should have asked.
+- Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 34 of 34, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
+- `Tests/e2e.sh`: 28 of 28.
+- On the installed app, live:
+  - Four pages as tiles from one typed request: 2.6 s, each window within a point of its quarter of the screen, and still there after the pages loaded.
+  - "open calculator" in 1.1 s and "minimise this window" in 0.8 s, both with no model; the window was read back as minimised.
+  - "open Script Editor" refused in 14 ms.
+  - "take a screenshot" with Screen Recording off: answered with the reason and where to turn it on.
+  - The type bar opens over another app and takes the keyboard.
+  - The overlay is on screen while Glide works (read from the window server's own list).
+- The Activity list, the Settings pane and a long written answer, each drawn off screen and looked at.
+- Before today's changes, and not run again since: `Tests/live.py` 19 of 19 in TextEdit, Calculator and Chrome (a screen read in 22 to 49 ms, a click about 60 ms), two real tasks through Claude Code and the plugin, and the question before a risky step holding the keyboard.
 
 Not tested yet:
 
-- The Claude API key path against Anthropic's real API. No real key was used in testing, so the first real call is yours. If Anthropic rejects the request, Glide shows its message and writes it to the activity log.
-- The key dialog itself on a live screen (opening it from the menu, Save and Remove Key), and clicking any menu item: the menu was read, not clicked.
-
-- Speaking to it, beyond that one recording: how well it hears different voices, rooms and microphones, and the spoken replies.
-- Glide's tools inside a live Codex, Cursor or Gemini session.
-- The overlay's look and animation on a live screen.
-- Spoken requests arriving in a Claude Code session (the channel). The tools were tested, the channel was not.
-- Clicking by sight inside the app (it needs Screen Recording). The sight model alone scored 10 of 10.
+- Tiles while the browser's own window is in full screen in front of you. Glide takes it out of full screen first, and that path did not come up in the live runs.
+- Paste, note, follow-ups ("close it"), going back to a tab that is already open, and replacing or stopping a running task, on a live screen. They pass their unit tests and planner cases only.
+- Anything that needs a picture of the screen (look, screenshot, click by description): Screen Recording was off on the test Mac.
+- A long task of many rounds on real sites (the sheet of 30 videos, a calendar invite, a shopping cart).
+- iPhone Mirroring, games, drawing apps and video editors: these give Glide no text, so they depend on the picture path above.
+- The wake name with a real voice after the last change to how it matches names, and saying "stop" by name during a task.
+- The Claude API key path against Anthropic's real API. No real key was used, so the first real call is yours.
+- Glide's tools inside a live Codex, Cursor or Gemini session, and spoken or typed requests arriving in a Claude Code session.
+- That notes taken on a view-only screen stay behind when a task goes to Claude on your key: the rule is in the code, with no test of its own.
 - Teach a task.
-- Any Mac other than this one, and any app beyond TextEdit, Calculator and Chrome.
-- Keyboard layouts other than ABC and US. Glide reads the layout at launch so that a shortcut such as Cmd+A presses the right key on any of them, but only this one was tried.
+- Any Mac other than this one, and keyboard layouts other than ABC and US.
 
 ## Built on
 

@@ -49,10 +49,9 @@ import Testing
     #expect(Keys.parse("cmd + L")?.code == 37)
     #expect(Keys.parse("hyper+x") == nil)
     #expect(Keys.parse("cmd") == nil)
-    Keys.layout = ["a": 12]  // a French keyboard has A where a US one has Q
-    #expect(Keys.parse("cmd+a")?.code == 12)
-    #expect(Keys.parse("cmd+l")?.code == 37)  // not in that layout: the US position
-    Keys.layout = [:]
+    let french: [String: CGKeyCode] = ["a": 12]  // a French keyboard has A where a US one has Q
+    #expect(Keys.parse("cmd+a", layout: french)?.code == 12)
+    #expect(Keys.parse("cmd+l", layout: french)?.code == 37)  // not in that layout: the US position
 }
 
 @Test func levelsPickTheStrictestMatch() {
@@ -480,4 +479,79 @@ import Testing
     #expect(Agent.judge(["do": "window", "to": "close"], element: nil, focusedRole: nil, app: "Notes", host: nil, config: strict) != .allow)
     // a secret is as private pasted as typed
     #expect(Agent.judge(["do": "paste", "text": "my password is hunter2-Xy9"], element: ("textarea", "Message", false), focusedRole: nil, app: "Slack", host: nil, config: c) != .allow)
+}
+
+@Test func everyKindOfStepObeysABlockedApp() {
+    let c = Config()
+    func judge(_ a: [String: Any], app: String = "Terminal", host: String? = nil) -> Verdict {
+        Agent.judge(a, element: ("button", "Next", false), focusedRole: nil, app: app, host: host, config: c)
+    }
+    // the kinds the planner may send, read from its own schema: a new kind fails here until someone decides what a blocked app means for it
+    let items = ((Brain.planShape()["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any]
+    let kinds = Set((items?["anyOf"] as? [[String: Any]] ?? []).compactMap { ((($0["properties"] as? [String: Any])?["do"] as? [String: Any])?["enum"] as? [String])?.first })
+    let acts = ["click", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
+    let free = ["open_url", "open_tiled", "open_app", "note", "wait_for", "ask_user", "hand_off"]  // these do not: they open something else, or nothing
+    #expect(kinds == Set(acts + free))
+    for kind in acts {
+        var a: [String: Any] = ["do": kind, "id": "e1", "text": "x", "keys": "a", "to": "close"]
+        if case .deny = judge(a) {} else { Issue.record("\(kind) is allowed in a blocked app") }
+        a["do"] = kind
+        if case .deny = judge(a, app: "Script Editor") {} else { Issue.record("\(kind) is allowed in an app that runs what is typed") }
+    }
+    // a blocked app is not opened either, however its name is written; one set to view-only may be opened and looked at, never saved by an AI app
+    #expect(judge(["do": "open_app", "name": "script editor"], app: "Finder") == .deny("script editor is blocked in Glide's settings"))
+    #expect(judge(["do": "open_app", "name": "System Settings"], app: "Finder") == .allow)
+    #expect(judge(["do": "open_app", "name": "Notes"], app: "Terminal") == .allow)
+    #expect(judge(["do": "look"], app: "Google Chrome", host: "www.paypal.com") == .allow)
+    // the person can still unblock an app by naming it themselves
+    var mine = Config()
+    mine.levels["Warp"] = "normal"
+    #expect(mine.level(app: "Warp", host: nil) == "normal" && c.level(app: "Warp", host: nil) == "blocked")
+}
+
+@Test func keysAreJudgedAsPressedNotAsSpelled() {
+    for chord in ["command+delete", "Meta + Backspace", "cmd+forwarddelete", "command+return", "meta+enter"] {
+        #expect(Guard.key(chord: chord, focusedRole: nil) != .allow, "\(chord)")
+    }
+    #expect(Guard.key(chord: "delete", focusedRole: nil) == .allow)
+    #expect(Guard.key(chord: "shift+return", focusedRole: "textfield") == .allow)
+    // Mail's own send shortcut asks; the same keys in Finder open the Desktop and do not
+    let c = Config()
+    let send: [String: Any] = ["do": "key", "keys": "Command+Shift+D"]
+    #expect(Agent.judge(send, element: nil, focusedRole: nil, app: "Mail", host: nil, config: c) != .allow)
+    #expect(Agent.judge(send, element: nil, focusedRole: nil, app: "Finder", host: nil, config: c) == .allow)
+}
+
+@Test func aTaskThePersonReplacedDoesNotComeBack() {
+    var c = Config()
+    c.brain = "claude"  // every request goes straight to Claude Code, so no model is asked here
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+    let log = Log(dir: dir.appendingPathComponent("log"))
+    let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: Brain(config: c), recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+    pilot.apiKey = { nil }
+    func run(_ request: String) -> String? {
+        pilot.command(["cmd": "run", "request": request, "actions": [["do": "note", "text": "x"]]])["status"] as? String
+    }
+    _ = pilot.poll()  // Claude Code is listening
+    #expect(pilot.handle("book the flight")["status"] as? String == "handed_off")
+    // replaced before Claude Code picked it up: it is taken back, and only the new one is waiting
+    #expect(pilot.handle("pay the rent")["status"] as? String == "handed_off")
+    #expect(pilot.poll()["request"] as? String == "pay the rent")
+    // steps that still arrive for the old one are refused, every time; the live one runs
+    #expect(run("book the flight") == "cancelled" && run("book the flight") == "cancelled")
+    #expect(run("pay the rent") == "done")
+    // asked again in the same words while it is still out, it is the live task and runs
+    #expect(pilot.handle("book the flight")["status"] as? String == "handed_off")
+    #expect(pilot.handle("book the flight")["status"] as? String == "handed_off")
+    #expect(run("book the flight") == "done")
+}
+
+@Test func aSwitchedOffPermissionEndsTheTaskWithTheReason() {
+    func failed(_ kind: String, _ why: String) -> [String: Any] { ["status": "error", "results": [["do": "open_app", "status": "ok"], ["do": kind, "detail": why]]] }
+    let noPictures = "Screen Recording is off for Glide, so it cannot take pictures of the screen. Turn it on in System Settings, Privacy & Security, Screen Recording."
+    #expect(Pilot.needsPerson(failed("screenshot", noPictures)) == noPictures)
+    #expect(Pilot.needsPerson(failed("click", "Accessibility is off for Glide")) != nil)
+    // a look that failed is told to the planner, which may still finish from the list; an ordinary miss is the planner's to retry
+    #expect(Pilot.needsPerson(failed("look", noPictures)) == nil)
+    #expect(Pilot.needsPerson(failed("click", "could not press \"Next\"; read the screen again")) == nil)
 }

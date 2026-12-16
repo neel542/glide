@@ -29,6 +29,8 @@ public final class Pilot {
     private var talk: [(asked: String, said: String, at: Double)] = []  // the last few exchanges, so "close it" or "yes, that one" means something
     private let lock = NSLock()
     private var pending: [String: Any]?
+    private var replaced: String?  // a task Claude Code was given and the person then replaced: its late steps are refused
+    private var sawKept = false  // a round of this task read an app the settings keep on this Mac, so what was done stays here too
     private var lastPoll = 0.0
     private var asked = 0
 
@@ -142,7 +144,10 @@ public final class Pilot {
         for (a, res) in zip(actions, r["results"] as? [[String: Any]] ?? []) {
             switch res["status"] as? String {
             case "ok": trail.append(a.merging(res) { _, new in new })
-            case "error": failed.append("FAILED: \(Pilot.describe(a)) (\(res["detail"] as? String ?? "it did not work"))")
+            case "error":
+                var shown = a  // text the rules would question stays out of what is kept, as it does for a step that worked
+                if let t = a["text"] as? String, Guard.type(text: t, role: "textarea", secure: false) != .allow { shown["text"] = "[withheld]" }
+                failed.append("FAILED: \(Pilot.describe(shown)) (\(res["detail"] as? String ?? "it did not work"))")
             default: break
             }
         }
@@ -151,6 +156,13 @@ public final class Pilot {
 
     private func detail(_ r: [String: Any]) -> String {
         (r["results"] as? [[String: Any]])?.last?["detail"] as? String ?? ""
+    }
+
+    /// The line to end on when a step failed for a reason only the person can change: Accessibility off, or a screenshot with Screen Recording off.
+    /// No plan gets round that, and a model left to try says it worked when it did not (seen: it pressed cmd+shift+3, which reaches no app, and reported a saved screenshot).
+    static func needsPerson(_ r: [String: Any]) -> String? {
+        let last = (r["results"] as? [[String: Any]])?.last, why = last?["detail"] as? String ?? ""
+        return why.contains("Accessibility is off") || (last?["do"] as? String == "screenshot" && why.contains("is off for Glide")) ? why : nil
     }
 
     /// Requests that need no model at all: "open Chrome", "go to github.com", "google air fryers". Nil for everything else.
@@ -195,8 +207,14 @@ public final class Pilot {
 
     /// One spoken or typed request, start to finish.
     public func handle(_ text: String) -> [String: Any] {
+        // A task still with Claude Code is replaced by this one: it is taken back if not yet picked up, and its late steps are refused.
+        replaced = via == "Claude Code" && began > 0 ? request : nil
+        lock.lock()
+        pending = nil
+        lock.unlock()
         record("handed_off", "Passed to Claude Code, which did not report back.")  // only when the request before this one was left open
         agent.cancelled = false
+        _ = agent.takePicture()  // a picture nobody used belongs to the request before
         (heard, began, via, tokens) = (text, CFAbsoluteTimeGetCurrent(), "This Mac", (0, 0))
         if let q = question {
             request += "\n(You asked: \(q) The user answered: \(text))"
@@ -205,6 +223,7 @@ public final class Pilot {
             request = text
             trail = []
             failed = []
+            sawKept = false
         }
 
         // a route the person taught comes first, even for words that are simple enough to need no model
@@ -224,6 +243,7 @@ public final class Pilot {
         // "open Chrome", "go to github.com": nothing to think about, so no model is asked
         if !request.contains("\n"), let quick = Pilot.instant(request, apps: Agent.installedApps()) {
             onState?(.acting, "")
+            _ = agent.read()  // "close this window" means the app in front now, not the one the last request read
             let r = run([quick])
             switch r["status"] as? String {
             case "done":
@@ -235,7 +255,8 @@ public final class Pilot {
                 case "screenshot": return finish(.idle, "done", "Saved to your Desktop.")
                 default: return finish(.idle, "done", "Done.")
                 }
-            case "error": break  // it did not work as a shortcut: the model gets the request, and is told what failed
+            case "error":  // it did not work as a shortcut: the model gets the request, and is told what failed
+                if let line = Pilot.needsPerson(r) { return finish(.stopped, "error", line) }
             default: return finish(.stopped, r["status"] as? String ?? "error", detail(r))  // a rule or the person said no
             }
         }
@@ -268,6 +289,7 @@ public final class Pilot {
             let plan: Plan
             // Claude only gets a screen the settings allow out of this Mac
             let screen = cloud ? cloudScreen() : agent.read()
+            if !cloud, config.level(app: agent.screen.appName, host: agent.screen.host) == "look" { sawKept = true }
             do {
                 // a picture of the screen and the talk so far stay on this Mac: Claude plans from the request and the list
                 plan = try brain.plan(request: request, screen: screen, history: trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed,
@@ -320,6 +342,7 @@ public final class Pilot {
                 question = detail(r)
                 return finish(.idle, "ask_user", question ?? "")
             case "error":
+                if let line = Pilot.needsPerson(r) { return finish(.stopped, "error", line) }
                 failures += 1
                 if failures == 2 { return stuck("the plan failed twice: \(detail(r))", detail(r)) }
             default:  // a rule or the person said no, or the person took over: never work around it
@@ -343,6 +366,7 @@ public final class Pilot {
     /// Replays a recipe with no model: each element is found again on the live screen by its role and label.
     private func replay(_ recipe: Recipe, _ slots: [String: String]) -> Bool {
         lastStatus = ""
+        _ = agent.read()  // a first step that is a key or a window move acts on the app in front now
         for raw in recipe.steps {
             var step: [String: Any] = Recipes.fill(raw, slots)
             if let role = raw["role"], let label = raw["label"] {
@@ -363,12 +387,13 @@ public final class Pilot {
     /// Whether what is on screen may be shown to Claude. Apps set to look or blocked stay on this Mac.
     private func cloudScreen(app: String? = nil) -> [String: Any] {
         let s = agent.read(app: app)
-        guard s["status"] as? String == "ok" else { return s }
+        // what goes to Claude never names the app or site that was held back
+        let kept: [String: Any] = ["status": "error", "detail": "that app or site is kept on this Mac by Glide's settings, so it is not shown to Claude"]
+        guard s["status"] as? String == "ok" else { return (s["detail"] as? String ?? "").contains("is blocked in Glide's settings") ? kept : s }
         let level = config.level(app: agent.screen.appName, host: agent.screen.host)
         if level == "look" || level == "blocked" {
-            let what = agent.screen.host ?? agent.screen.appName
             agent.screen.clear()
-            return ["status": "error", "detail": "\(what) is kept on this Mac by Glide's settings, so it is not shown to Claude"]
+            return kept
         }
         return s
     }
@@ -378,12 +403,14 @@ public final class Pilot {
             // No Claude Code session is listening. The person's own API key, when they gave one, does the same job.
             if let key = apiKey() {
                 log.write(["do": "hand_off", "why": why, "to": "api"])
+                if sawKept { (trail, failed) = ([], []) }  // notes and steps taken on a screen kept on this Mac do not follow the task to Claude
                 return work(request, key: key)
             }
             return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Open Claude Code with the Glide plugin, or add a Claude API key from Glide's menu, then ask again.")
         }
         log.write(["do": "hand_off", "why": why])
         via = "Claude Code"
+        if replaced == request { replaced = nil }  // asked again in the same words: this is the live task now
         asked += 1
         // Claude gets the words and where the user is, never the screen itself: it reads that when it starts the task.
         // Apps kept on this Mac by the settings are not even named.
@@ -405,15 +432,18 @@ public final class Pilot {
             return cloudScreen(app: msg["app"] as? String)
         case "tile_check":
             return agent.tileCheck()
-        case "browser_windows":
-            return ["status": "ok", "windows": agent.browserWindows(closeBlank: msg["close_blank"] as? Bool ?? false)]
         case "run":
             guard let actions = msg["actions"] as? [[String: Any]] else { return ["status": "error", "detail": "run needs \"actions\""] }
             if agent.cancelled {  // the person said stop while an AI app was driving: it is told once, and the next task starts clean
                 agent.cancelled = false
                 return ["status": "cancelled", "detail": "the person stopped this task", "results": []]
             }
+            if let told = msg["request"] as? String, !told.isEmpty, told == replaced {
+                return ["status": "cancelled", "detail": "the person asked for something else instead", "results": []]
+            }
             onState?(.acting, "")
+            agent.remote = true
+            defer { agent.remote = false }
             if let told = msg["request"] as? String, !told.isEmpty, told != request {  // Claude started a different task
                 request = told
                 trail = []

@@ -109,8 +109,9 @@ public final class Brain {
     static let planSchema: [String: Any] = ["type": "json_schema", "json_schema": ["name": "plan", "strict": true, "schema": planShape(most: 8)]]
 
     /// The chat models the local server offers, for the menu's picker. Empty when the server is not running.
-    public func models() -> [String] {
-        guard let url = URL(string: config.localURL + "/api/v0/models"), let data = try? fetch(URLRequest(url: url, timeoutInterval: 0.5)),
+    /// `at` is the caller's own copy of the address: the menu asks from the main thread while a task may be changing the settings on its own.
+    public func models(at localURL: String) -> [String] {
+        guard let url = URL(string: localURL + "/api/v0/models"), let data = try? fetch(URLRequest(url: url, timeoutInterval: 0.5)),
               let list = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["data"] as? [[String: Any]]
         else { return [] }
         return list.filter { ["llm", "vlm"].contains($0["type"] as? String ?? "") }.compactMap { $0["id"] as? String }

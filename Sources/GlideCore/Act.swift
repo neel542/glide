@@ -89,6 +89,8 @@ public final class Agent {
     private var moved = false  // a step just opened an app or a link, so the screen that was read is no longer the one in front
     private var movedSite: String?
     private var picture: Data?  // what a "look" step saw, for the next plan only
+    /// True while the steps come from an AI app over the socket: it can open files, so it gets no screenshot of an app the settings keep on this Mac.
+    public var remote = false
     private let stopLock = NSLock()
     private var stopNow = false
     /// Set from any thread to end the task in hand before its next step.
@@ -178,6 +180,11 @@ public final class Agent {
             // (a search field is the one box there that only searches)
             let role = focusedRole != "searchfield" && config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
             v = config.askBeforeCommit ? Guard.key(chord: a["keys"] as? String ?? "", focusedRole: role) : .allow
+            // shortcut: Mail's cmd+shift+d is the one send key known that is not Return; add an app's own here when another turns up
+            if config.askBeforeCommit, app == "Mail", let k = Keys.parse(a["keys"] as? String ?? ""), k.code == Keys.parse("d")?.code,
+               k.flags.contains([.maskCommand, .maskShift]) {
+                v = .confirm("In Mail this shortcut sends the message.")
+            }
         case "open_url":
             v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts)
             if case .confirm = v, !config.askBeforeLinks { v = .allow }
@@ -193,6 +200,12 @@ public final class Agent {
             }
             if unknown.isEmpty || !config.askBeforeLinks { return .allow }
             return .confirm("\(unknown.joined(separator: ", ")) \(unknown.count == 1 ? "is" : "are") not on your trusted sites. A link taken from the screen can be a trap.")
+        case "open_app":  // opening an app to look at it is fine; one the settings keep unread is not opened at all
+            let name = a["name"] as? String ?? ""
+            return config.level(app: name, host: nil) == "blocked" ? .deny("\(name) is blocked in Glide's settings") : .allow
+        case "look", "screenshot":  // a picture shows everything on it, so none is taken of what the settings keep unread
+            guard let app, config.level(app: app, host: host) == "blocked" else { return .allow }
+            return .deny("\(host ?? app) is blocked in Glide's settings")
         default: return .allow
         }
         if let app {
@@ -316,12 +329,19 @@ public final class Agent {
         }
     }
 
+    /// Close enough to count as the same place: windows land a point or two off what was asked.
+    static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 8 && abs(a.minY - b.minY) < 8 && abs(a.width - b.width) < 8 && abs(a.height - b.height) < 8
+    }
+
     /// Moves and sizes a window. Returns what Accessibility answered to each step (0 is success), for the tile check.
     @discardableResult static func move(_ window: AXUIElement, to frame: CGRect) -> [Int32] {
         var p = frame.origin, s = frame.size
         guard let point = AXValueCreate(.cgPoint, &p), let size = AXValueCreate(.cgSize, &s) else { return [-1] }
-        // position, size, position: a window too big to fit where it was sent only moves all the way once it is smaller
-        return [(kAXPositionAttribute, point), (kAXSizeAttribute, size), (kAXPositionAttribute, point)].map {
+        // Size, position, size. Small first, so the window fits where it is sent: one that would hang off the screen there is resized by the
+        // system a moment later, over the size it was just given (measured: a bottom tile came out 92 points too tall). The second size is for a
+        // window that could not grow to full height where it started.
+        return [(kAXSizeAttribute, size), (kAXPositionAttribute, point), (kAXSizeAttribute, size)].map {
             AXUIElementSetAttributeValue(window, $0.0 as CFString, $0.1).rawValue
         }
     }
@@ -360,26 +380,25 @@ public final class Agent {
             _ = Agent.leaveFullScreen(new)
             mine.append(new)
         }
-        lastMoves = zip(mine, Agent.grid(mine.count, in: Agent.desk())).map { Agent.move($0, to: $1) }
+        // Chrome answers "done" to a new size and ignores it while an assistive app has its "enhanced user interface" on (measured),
+        // and Glide turns that on to read web pages. So it goes off for the move; the next read of the screen turns it on again.
+        // (measured twice: with it on, position, size, position left the size as it was; with it off the same three calls landed at once)
+        var pid: pid_t = 0
+        if let first = mine.first, AXUIElementGetPid(first, &pid) == .success {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+        }
+        let cells = Agent.grid(mine.count, in: Agent.desk())
+        lastMoves = zip(mine, cells).map { Agent.move($0, to: $1) }
+        // a browser goes on arranging a window it has just made, so each tile is looked at a moment later and put back if it drifted
+        for _ in 0..<3 {
+            CFRunLoopRunInMode(.defaultMode, 0.15, false)
+            let drifted = zip(mine, cells).filter { w, cell in axFrame(w).map { !Agent.near($0, cell) } ?? false }
+            if drifted.isEmpty { break }
+            for (w, cell) in drifted { Agent.move(w, to: cell) }
+        }
         NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
         since = CFAbsoluteTimeGetCurrent()  // the new windows are Glide's doing, not the person taking over
         return mine
-    }
-
-    /// The default browser's windows as numbers only (no titles): is it a blank page, is it full screen, where is it. With `closeBlank`, blank ones are closed.
-    public func browserWindows(closeBlank: Bool = false) -> [[String: Any]] {
-        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!), let id = Bundle(url: browser)?.bundleIdentifier,
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return [] }
-        return Agent.windows(of: app.processIdentifier).map { w in
-            let blank = (axCopy(w, kAXTitleAttribute) as? String ?? "").hasPrefix("about:blank")
-            let full = (axCopy(w, "AXFullScreen") as? Bool) ?? false
-            var closed = false
-            if closeBlank, blank {
-                if full { AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanFalse); CFRunLoopRunInMode(.defaultMode, 1.5, false) }
-                if let close = axElement(axCopy(w, kAXCloseButtonAttribute)) { closed = AXUIElementPerformAction(close, kAXPressAction as CFString) == .success }
-            }
-            return ["blank": blank, "fullscreen": full, "frame": "\(axFrame(w) ?? .zero)", "closed": closed]
-        }
     }
 
     /// A check of the one part of tiling that depends on the browser: two blank pages are opened side by side, measured, and closed again.
@@ -390,9 +409,7 @@ public final class Agent {
             let windows = try openTiled([URL(string: "about:blank")!, URL(string: "about:blank")!])
             CFRunLoopRunInMode(.defaultMode, 0.5, false)
             let want = Agent.grid(2, in: Agent.desk()), got = windows.map { axFrame($0) ?? .zero }
-            let ok = zip(want, got).allSatisfy { w, g in
-                abs(w.minX - g.minX) < 8 && abs(w.minY - g.minY) < 8 && abs(w.width - g.width) < 8 && abs(w.height - g.height) < 8
-            }
+            let ok = zip(want, got).allSatisfy(Agent.near)
             for w in windows { if let close = axElement(axCopy(w, kAXCloseButtonAttribute)) { AXUIElementPerformAction(close, kAXPressAction as CFString) } }
             for w in fullScreenLeft { AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanTrue) }  // a check leaves things as it found them
             return ["status": ok ? "ok" : "error", "want": want.map { "\($0)" }, "got": got.map { "\($0)" }, "answers": lastMoves, "left_full_screen": fullScreenLeft.count]
@@ -609,6 +626,7 @@ public final class Agent {
             // the name goes to the system's app lookup, never a path, so a plan cannot launch an arbitrary file
             guard let asked = a["name"] as? String, !asked.contains("/") else { throw Fail("open_app needs an app \"name\"") }
             let name = Agent.app(named: asked, among: Agent.installedApps()) ?? asked
+            _ = try gate(a.merging(["name": name]) { $1 }, "Open \(name)", app: nil, host: nil)
             var found = true
             let r = launch(["name": name]) {
                 let p = Process()
@@ -644,9 +662,14 @@ public final class Agent {
             let kept = board.string(forType: .string)
             board.clearContents()
             board.setString(text, forType: .string)
+            // the markers clipboard managers agree on (nspasteboard.org): passing through, not to be kept in their history
+            for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] { board.setString("", forType: .init(marker)) }
             let w = Watch(pid)
+            let t0 = CFAbsoluteTimeGetCurrent()
             if let v = Keys.parse("cmd+v") { chord(v.code, v.flags, pid: pid) }
             let r = w.settle()
+            // A busy page gets to the keystroke late. Put back sooner, the person's own clipboard would be what gets pasted.
+            CFRunLoopRunInMode(.defaultMode, max(0, 0.5 - (CFAbsoluteTimeGetCurrent() - t0)), false)
             board.clearContents()
             if let kept { board.setString(kept, forType: .string) }
             return r.merging(["text": verdict == .allow ? text : "[withheld]"]) { $1 }
@@ -686,11 +709,19 @@ public final class Agent {
             // nothing happens on screen: the text rides along in what was done, so the planner still has it on the next screen
             return ["text": a["text"] as? String ?? ""]
 
-        case "look":
-            picture = try Shot.main().png
-            return ["tier": "vision"]
-
-        case "screenshot":
+        case "look", "screenshot":
+            // shortcut: judged by the app in front; a private window showing behind it is still in the picture, hide those apps first if that matters
+            let front = NSWorkspace.shared.frontmostApplication
+            let app = front?.localizedName ?? screen.appName, host = front?.processIdentifier == screen.pid ? screen.host : nil
+            let saving = a["do"] as? String == "screenshot"
+            _ = try gate(a, saving ? "Save a screenshot" : "Look at the screen", app: app, host: host)
+            guard saving else {
+                picture = try Shot.main().png
+                return ["tier": "vision"]
+            }
+            if remote, config.level(app: app, host: host) == "look" {
+                throw Stop(status: "denied", detail: "the app in front is kept on this Mac by Glide's settings")
+            }
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: ".")
             let file = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].appendingPathComponent("Glide \(stamp).png")
             try Shot.main(full: true).png.write(to: file)

@@ -37,7 +37,9 @@ public enum Keys {
     }
 
     /// "cmd+shift+t" or "Return" to a key code and modifier flags.
-    public static func parse(_ chord: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+    /// `layout` is a parameter so a test can try another keyboard without changing the one every other caller reads.
+    public static func parse(_ chord: String, layout given: [String: CGKeyCode]? = nil) -> (code: CGKeyCode, flags: CGEventFlags)? {
+        let layout = given ?? Keys.layout
         var flags: CGEventFlags = []
         var code: CGKeyCode?
         for part in chord.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {

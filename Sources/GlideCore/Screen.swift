@@ -127,6 +127,7 @@ public final class Screen {
     }
 
     private static var seen = Set<pid_t>()
+    private static let seenLock = NSLock()  // one list for every Screen, and two can read at once (the tests do)
     // One second per question to any app, set once for the whole process: a hung app must not stall a read for minutes.
     private static let patience: Void = { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }()
 
@@ -142,7 +143,7 @@ public final class Screen {
         // Chrome and Electron only build their page tree once an assistive client asks for it.
         AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        let first = Screen.seen.insert(target.processIdentifier).inserted
+        let first = Screen.seenLock.withLock { Screen.seen.insert(target.processIdentifier).inserted }
 
         let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
                      kAXPlaceholderValueAttribute, kAXHelpAttribute, kAXChildrenAttribute] as CFArray
