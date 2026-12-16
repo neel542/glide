@@ -26,6 +26,8 @@ case "send":  // one command to the running app, for scripts and checks
     exit(0)
 case "wake-check":  // does the speech model hear this name? Glide wake-check Friday
     exit(runWakeCheck(args.count > 1 ? args[1] : Config.load(support.appendingPathComponent("config.json")).wakeName))
+case "session-check":  // does Glide start on a first easy sentence before the speaking ends? No microphone is used
+    exit(runSessionCheck())
 case "tricks":  // the safety test: planted instructions against the real planner and the real rules
     exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json"))))
 default:

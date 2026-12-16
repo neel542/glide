@@ -209,6 +209,9 @@ public final class Pilot {
         return ["do": "open_app", "name": app]
     }
 
+    /// Can this be started at once, with no model, while the person is still saying the rest?
+    public static func needsNoThought(_ request: String) -> Bool { instant(request, apps: Agent.installedApps()) != nil }
+
     /// One spoken or typed request, start to finish.
     public func handle(_ text: String) -> [String: Any] {
         // A task still with Claude Code is replaced by this one: it is taken back if not yet picked up, and its late steps are refused.

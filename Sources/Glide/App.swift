@@ -29,6 +29,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     }
     var turn = 0  // goes up when "stop" or a typed request arrives, so what was said and still waits its turn is dropped
     var spoken = 0  // goes up with each thing said in a session, so only a silent session ends itself
+    var utterance = 0  // goes up as each thing said ends, so a look at its words that comes back late is dropped
+    var startedUntil = 0.0  // seconds into the thing being said that Glide has already started on
+    var partBusy = false  // one look at the words so far at a time
     @Published var shown = HUDState.idle  // what the overlay shows, which the window's ring follows
     @Published var last = ""  // the last line Glide showed, repeated in the window
     @Published var status = Status()
@@ -212,6 +215,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         // Started by a person, the window opens. Started with --background (a restart after an update), it stays out of the way.
         if !testCopy, !CommandLine.arguments.contains("--background") { openWindow() }
     }
+
+    /// So a quit can be told from a crash or a kill afterwards: those leave no line.
+    func applicationWillTerminate(_ note: Notification) { log.write(["do": "quit"]) }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         openWindow()  // a click on the Dock icon
@@ -399,6 +405,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             if self.recorder.isRecording { return self.learned(text) }  // the name of the task being taught
             self.ask(text)
         }
+        bar.onClose = { [unowned self] in if self.hearing, self.shown == .idle { self.rest() } }  // the pill takes over from the bar
         return bar
     }()
 
@@ -422,7 +429,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func wait() {
         guard hearing || config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
         do {
-            try voice.startWaiting { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
+            let part: (([Float], Double) -> Void)? = hearing ? { [unowned self] clip, rate in MainActor.assumeIsolated { self.partial(clip, rate) } } : nil
+            try voice.startWaiting(partial: part) { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
             log.write(["do": "wake", "status": "waiting"])
         } catch {
             log.write(["do": "wake", "status": "no microphone: \(error)"])
@@ -454,20 +462,58 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// otherwise it is dropped unless it starts with the name.
     func heard(_ clip: [Float], _ rate: Double) {
         guard hearing || config.wake else { return }
-        let session = hearing, armed = Date() < armedUntil
+        utterance += 1
+        let session = hearing, armed = Date() < armedUntil, from = startedUntil
+        startedUntil = 0
         let busy = !(armed || shown == .idle)  // with a task, a question or a message: by name, only "stop" gets through then
         Task {
-            let text = ((try? await voice.transcribe(clip, rate: rate)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let heard = try? await voice.hear(clip, rate: rate)
+            let text = (heard?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let named = Wake.command(in: text, name: config.wakeName)
-            let request = text.isEmpty ? nil : named ?? (session || armed ? text : nil)
+            // a first sentence started while the rest was still being said is taken off the front
+            let left = from > 0 ? Sentences.text(heard?.words ?? [], after: from) : text
+            let request = left.isEmpty ? nil : named ?? (session || armed ? left : nil)
             // While the window is open the person is setting this up: show what was heard, so a name the speech model spells
             // another way can be seen and fixed, and count it in the log (its length, never its words).
             if window?.isVisible == true {
                 overheard = text
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
-            if let request { said(request, session: session, busy: busy) }
+            if let request { said(request, session: session, busy: busy) } else { live("") }
         }
+    }
+
+    /// A second or so into something being said in a session. The words so far show at once, and a first sentence that needs
+    /// no thought ("Open Chrome.") is started now, while the rest is still being said.
+    func partial(_ clip: [Float], _ rate: Double) {
+        guard hearing, !partBusy else { return }
+        partBusy = true
+        let mine = utterance
+        Task {
+            let heard = try? await voice.hear(clip, rate: rate)
+            partBusy = false
+            guard let heard, hearing, mine == utterance, !heard.text.isEmpty else { return }
+            for sentence in Sentences.ready(heard.words, after: startedUntil) {
+                // Only what needs no model, and only in order. A longer instruction is understood whole:
+                // cut into sentences, "his channel" and "the second one" would lose what they point at.
+                guard Pilot.needsNoThought(sentence.text) else { break }
+                startedUntil = sentence.end
+                said(sentence.text, session: true)
+            }
+            live(startedUntil > 0 ? Sentences.text(heard.words, after: startedUntil) : heard.text)
+        }
+    }
+
+    /// The words being said, shown as they come: in the bar while it is open, else in the pill. Never over a task's own lines.
+    func live(_ words: String) {
+        if bar.isVisible { return bar.hint(words.isEmpty ? "Listening. Say it, or type it" : String(words.suffix(64))) }
+        guard hearing, busy == 0 else { return }
+        if words.isEmpty { return rest() }
+        changes += 1  // an answer still on screen gives way to what is being said now
+        hud.question("")
+        hud.steps([], done: 0)
+        hud.text(words)
+        set(.listening)
     }
 
     /// A request that was spoken. In a session it waits its turn behind the task in hand; by name, only "stop" interrupts one.
@@ -595,8 +641,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         log.write(["do": "listening", "on": hearing, "voice": voiceReady, "microphone": mic == .authorized])
         bar.open(hint: hearing ? "Listening. Say it, or type it" : "Type what you want done")
         guard hearing else { return }
-        rest()
-        quietEnds()
+        quietEnds()  // no pill yet: the bar is up in its place and says the same
     }
 
     func hangUp(_ line: String) {
@@ -621,7 +666,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     /// What the overlay falls back to: nothing, or in a session the small "Listening" pill, so an open microphone is never unmarked.
     func rest() {
-        guard hearing else { return set(.idle) }
+        guard hearing, !bar.isVisible else { return set(.idle) }
         hud.question("")
         hud.steps([], done: 0)
         hud.text("Listening")

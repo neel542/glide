@@ -42,6 +42,17 @@ import Testing
     #expect(Guard.openURL("javascript:alert(1)", trusted: trusted) == .deny("Glide only opens http and https links."))
 }
 
+@Test func aSentenceIsReadyOnlyOnceMoreFollows() {
+    let w: [Word] = [("Open", 0.3, 0.5), ("Chrome.", 0.5, 0.9), ("Then", 1.2, 1.4), ("find", 1.4, 1.6)]
+    #expect(Sentences.ready(w, after: 0).map { $0.text } == ["Open Chrome."])
+    #expect(Sentences.ready(w, after: 0).first?.end == 0.9)
+    #expect(Sentences.ready(Array(w.prefix(2)), after: 0).isEmpty)  // nothing follows yet: it may still grow
+    #expect(Sentences.ready(w, after: 0.9).isEmpty)  // already started on
+    #expect(Sentences.text(w, after: 0.9) == "Then find")
+    #expect(Sentences.text(w, after: 0.86) == "Then find")  // the edge of a word moved a little: it stays on its side
+    #expect(Sentences.text(w, after: 0) == "Open Chrome. Then find")
+}
+
 @Test func aShortcutNeedsARealModifier() {
     let layout: [String: CGKeyCode] = ["7": 26]
     #expect(Keys.hotkey("option+7", layout: layout).map { [$0.code, $0.modifiers] } == [26, 0x800])

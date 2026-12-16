@@ -13,6 +13,9 @@ public struct Utterances {
 
     public init() {}
 
+    /// The thing being said right now, from its start, or nil between two of them.
+    public var sofar: [Float]? { speaking ? clip : nil }
+
     /// Give it each block of samples as it arrives. Returns a finished utterance when one has just ended.
     public mutating func feed(_ block: [Float], rate: Double) -> [Float]? {
         guard !block.isEmpty, rate > 0 else { return nil }
@@ -38,6 +41,32 @@ public struct Utterances {
             lead = []
         }
         return seconds - quiet - 0.3 >= 0.25 ? clip : nil  // a click or a cough is not worth a transcription
+    }
+}
+
+/// A word as it was heard, with the second into the clip at which it began and ended.
+public typealias Word = (text: String, start: Double, end: Double)
+
+/// Something still being said, looked at before it is finished.
+public enum Sentences {
+    // by its middle, so a word whose edge moves a little between two hearings of the same sound stays on the same side
+    private static func fresh(_ words: [Word], _ after: Double) -> [Word] { words.filter { ($0.start + $0.end) / 2 > after } }
+
+    /// The words said after second `after`, as text.
+    public static func text(_ words: [Word], after: Double) -> String { fresh(words, after).map { $0.text }.joined(separator: " ") }
+
+    /// The sentences after second `after` that are finished and already followed by more words, each with the second it ended.
+    /// The last sentence is never among them: while the person is still speaking it may yet grow.
+    public static func ready(_ words: [Word], after: Double) -> [(text: String, end: Double)] {
+        var out: [(text: String, end: Double)] = [], open: [String] = []
+        let fresh = fresh(words, after)
+        for (i, w) in fresh.enumerated() {
+            open.append(w.text)
+            guard let last = w.text.last, ".?!".contains(last), i < fresh.count - 1 else { continue }
+            out.append((open.joined(separator: " "), w.end))
+            open = []
+        }
+        return out
     }
 }
 

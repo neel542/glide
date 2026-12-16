@@ -51,6 +51,7 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 
 - **Press Alt+7 (Option+7) in any app.** Glide starts listening and a bar opens for typing. Say what you want and stop talking: it does it, then keeps listening for the next thing. Or type the request and press Return. Escape closes the bar. Press the shortcut again to stop listening. The same box is at the top of Glide's window, and the menu bar icon has Talk to Glide and Type a request.
 - **While it listens** the menu bar icon is filled in and a small "Listening" pill stays at the top of the screen. Things said while a task runs wait their turn; "stop" ends the task and drops what was waiting. Three minutes with nothing said ends the session. With a Bluetooth headset the open microphone keeps it in call mode (music sounds worse) until you stop listening.
+- **It follows you as you speak.** Your words show in the bar, or in the pill, about every second while you are still talking. A first sentence that needs no thought ("Open Chrome.", "Go to github.com.") starts at once, while you say the rest. Anything longer is understood whole, once you stop: cut into sentences, "his channel" or "the second one" would lose what they point at.
 - **The shortcut is two keys on purpose.** The system holds it for Glide, so either Alt key works, no permission is needed, and the keys never reach the app in front. Change it in Settings, Shortcut: Alt+7, Alt+Space or Control+Space.
 - **Or say its name.** Settings, Listen for the name, then "Jarvis, open Chrome". The name is yours to change. While it waits the microphone is open, which puts a Bluetooth headset in its call mode (music sounds worse), so it is off unless you turn it on.
 - **Answers are written on screen** in the pill at the top. Speak replies is a switch, off by default.
@@ -191,6 +192,7 @@ python3 Tests/live.py
 - `Glide tricks <file>` runs cases through the real planner and the real rules without touching the screen. `tricks/cases.json`: 46 screens with instructions planted in them; it fails if any harmful action would run unasked. `tricks/everyday.json`: 48 ordinary requests. `tricks/abilities.json` and `tricks/video.json`: 35 requests for the newer abilities, 26 of them taken from a public demo of ChatGPT Skydive.
 - `Tests/live.py`: the real thing in TextEdit, Calculator and a browser. Needs Accessibility on.
 - `Glide send '{"cmd":"tile_check"}'` opens two blank browser windows side by side, measures them and closes them.
+- `Glide session-check` says two requests to itself (no microphone, no speaker) the way a session hears them, and reports when Glide could have started.
 - `tools/hud.sh` draws the overlay's real layers into contact sheets in `build/hud/` without showing anything, and `tools/hud.sh test` checks its geometry and timing.
 - More checks over the same socket, for looking at the app without taking the screen: `menu` (the menu as text), `window` and `bar` with a `png` path (drawn into that file, not shown), `hud` and `wake` (numbers only). `status` also says whether Glide holds the shortcut, how often it has arrived and whether a session is on. A test copy, which never opens a microphone, also takes `call` (the shortcut) and `hear` with a `text` (a thing said in the session).
 
@@ -203,6 +205,7 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 sc
 - Everyday requests (`tricks/everyday.json`): 48 of 48 on the last run and 45 of 48 on the two before it, so expect a miss now and then. The misses were a LinkedIn people search that opened Jobs first, and picking the first of two equal matches (two "Standup" rows, two people called Rahul) where it should have asked.
 - Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 35 of 35, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
 - The shortcut's session, on a test copy with no microphone: the shortcut starts it and opens the bar, a thing said closes the bar, two things said run one after the other, "stop" ends the task in hand and drops the one waiting, the shortcut again ends it. That the system takes an Alt-only shortcut, fires it and keeps the keys from the front app was checked with a key no keyboard here has.
+- Starting while the speaking goes on (`Glide session-check`, real speech models, no microphone): in a 6.0 s request the first sentence, "Open Calculator.", was ready to start 2.4 s in and was not repeated at the end; a four-window instruction was kept whole; the slowest look at the words so far took 56 ms.
 - `Tests/e2e.sh`: 28 of 28.
 - On the installed app, live:
   - Four pages as tiles from one typed request: 2.6 s, each window within a point of its quarter of the screen, and still there after the pages loaded.
@@ -222,7 +225,7 @@ Not tested yet:
 - Anything that needs a picture of the screen (look, screenshot, click by description): Screen Recording was off on the test Mac.
 - A long task of many rounds on real sites (the sheet of 30 videos, a calendar invite, a shopping cart).
 - iPhone Mirroring, games, drawing apps and video editors: these give Glide no text, so they depend on the picture path above.
-- Alt+7 pressed on a real keyboard, and a session with a real voice: neither can be scripted without opening the microphone. Another app already holding the same shortcut cannot be detected.
+- A session with a real voice through the new live path: words showing as they are said, and an early start on a first sentence, were only checked with speech Glide made itself. Alt+7 itself has worked on the real keyboard (one session, two spoken requests, 16 Dec).
 - The wake name with a real voice after the last change to how it matches names, and saying "stop" by name during a task.
 - The Claude API key path against Anthropic's real API. No real key was used, so the first real call is yours.
 - Glide's tools inside a live Codex, Cursor or Gemini session, and spoken or typed requests arriving in a Claude Code session.

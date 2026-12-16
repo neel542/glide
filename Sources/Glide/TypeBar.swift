@@ -19,6 +19,7 @@ final class BarField: NSTextField {
 final class TypeBar: NSPanel, NSTextFieldDelegate {
     private let field = BarField()
     var onSend: (String) -> Void = { _ in }
+    var onClose: () -> Void = {}
 
     convenience init() {
         let size = NSSize(width: 640, height: 54)
@@ -65,6 +66,9 @@ final class TypeBar: NSPanel, NSTextFieldDelegate {
 
     override var canBecomeKey: Bool { true }
 
+    /// The grey line shown while nothing is typed: what to do, or the words being heard.
+    func hint(_ text: String) { field.placeholderString = text }
+
     func open(hint: String) {
         field.placeholderString = hint
         if let screen = NSScreen.main ?? NSScreen.screens.first {
@@ -84,6 +88,7 @@ final class TypeBar: NSPanel, NSTextFieldDelegate {
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             orderOut(nil)
+            onClose()
             return true
         default:
             return false

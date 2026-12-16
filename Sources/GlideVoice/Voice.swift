@@ -44,27 +44,35 @@ public final class Voice {
 
     // MARK: Speech to text
 
-    public func transcribe(_ raw: [Float], rate: Double) async throws -> String {
+    public func transcribe(_ raw: [Float], rate: Double) async throws -> String { try await hear(raw, rate: rate).text }
+
+    /// What was said, and each word with the seconds into the clip at which it began and ended.
+    public func hear(_ raw: [Float], rate: Double) async throws -> (text: String, words: [Word]) {
         var samples = try AudioConverter().resample(raw, from: rate)
         // Parakeet rejects clips under its minimum length; a quick tap is padded with silence instead of failing.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
         if samples.count < minimum { samples += [Float](repeating: 0, count: minimum - samples.count) }
         guard let asr else { throw VoiceError.notPrepared }
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        return try await asr.transcribe(samples, decoderState: &state).text
+        let result = try await asr.transcribe(samples, decoderState: &state)
+        return (result.text, buildWordTimings(from: result.tokenTimings ?? []).map { ($0.word, $0.startTime, $0.endTime) })
     }
 
     /// Keeps the microphone open and hands back each thing said, cut where the speaker pauses, until `stopWaiting`.
+    /// With `partial`, the thing being said is also handed over every 0.8 s while it is still going, from its start each time.
     /// Nothing is transcribed or kept here: the caller decides what to do with each clip.
-    public func startWaiting(_ onUtterance: @escaping ([Float], Double) -> Void) throws {
+    public func startWaiting(partial: (([Float], Double) -> Void)? = nil, _ onUtterance: @escaping ([Float], Double) -> Void) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noMicrophone }
-        var cut = Utterances()
+        var cut = Utterances(), told = 0  // samples of the thing being said that were already handed on
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self, let channel = buffer.floatChannelData?[0] else { return }
-            if self.lock.withLock({ CFAbsoluteTimeGetCurrent() < self.speakingUntil }) { return cut = Utterances() }
+            if self.lock.withLock({ CFAbsoluteTimeGetCurrent() < self.speakingUntil }) {
+                told = 0
+                return cut = Utterances()
+            }
             let rate = buffer.format.sampleRate
             let clip = cut.feed(Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))), rate: rate)
             self.lock.withLock { self.meter = (self.meter.blocks + 1, cut.level, cut.room) }
@@ -73,6 +81,11 @@ public final class Voice {
                 DispatchQueue.main.async { onLevel(level) }
             }
             if let clip { DispatchQueue.main.async { onUtterance(clip, rate) } }
+            guard let partial, let sofar = cut.sofar else { return told = 0 }
+            if sofar.count - told >= Int(rate * 0.8) {
+                told = sofar.count
+                DispatchQueue.main.async { partial(sofar, rate) }
+            }
         }
         engine.prepare()
         try engine.start()
