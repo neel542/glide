@@ -18,6 +18,7 @@ public final class Pilot {
 
     public private(set) var request = ""  // the task in hand, in the user's words: what the planner works from and a recipe trigger is matched to
     private var trail: [[String: Any]] = []  // steps that worked for this request, what a recipe is made from
+    private var failed: [String] = []  // steps that did not, told to the planner so it reaches the goal another way instead of trying the same thing
     private var question: String?
     private let lock = NSLock()
     private var pending: [String: Any]?
@@ -72,6 +73,7 @@ public final class Pilot {
         case "type": return "type \"\(a["text"] as? String ?? "")\"" + (label.map { " in \($0)" } ?? "")
         case "key": return "press \(a["keys"] as? String ?? "")"
         case "open_url": return "open \(URL(string: a["url"] as? String ?? "")?.host ?? "link")"
+        case "open_tiled": return "open \(Agent.urls(a["urls"] as? String ?? "").count) pages side by side"
         case "open_app": return "open \(a["name"] as? String ?? "")"
         case "wait_for": return "wait for \(a["what"] as? String ?? "the app")"
         case "ask_user": return "ask you"
@@ -89,14 +91,47 @@ public final class Pilot {
             self?.onSteps?(lines, n)
         }
         let r = agent.run(actions)
-        for (a, res) in zip(actions, r["results"] as? [[String: Any]] ?? []) where res["status"] as? String == "ok" {
-            trail.append(a.merging(res) { _, new in new })
+        for (a, res) in zip(actions, r["results"] as? [[String: Any]] ?? []) {
+            switch res["status"] as? String {
+            case "ok": trail.append(a.merging(res) { _, new in new })
+            case "error": failed.append("FAILED: \(Pilot.describe(a)) (\(res["detail"] as? String ?? "it did not work"))")
+            default: break
+            }
         }
         return r
     }
 
     private func detail(_ r: [String: Any]) -> String {
         (r["results"] as? [[String: Any]])?.last?["detail"] as? String ?? ""
+    }
+
+    /// Requests that need no model at all: "open Chrome", "go to github.com", "google air fryers". Nil for everything else.
+    static func instant(_ request: String, apps: [String]) -> [String: Any]? {
+        var t = request.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        for head in ["hey ", "please ", "can you ", "could you ", "just "] where t.lowercased().hasPrefix(head) { t = String(t.dropFirst(head.count)) }
+        for tail in [" please", " for me", " now"] where t.lowercased().hasSuffix(tail) { t = String(t.dropLast(tail.count)) }
+        func search(_ base: String, _ key: String, _ query: Substring) -> [String: Any] {
+            var c = URLComponents(string: base)!
+            c.queryItems = [URLQueryItem(name: key, value: String(query))]
+            return ["do": "open_url", "url": c.url!.absoluteString]
+        }
+        // a plain "search for X" is left to the model: it usually means the search box of the app in front
+        if let m = t.wholeMatch(of: #/(?i)(?:search youtube for|youtube) (.+)|search (?:for )?(.+) on youtube/#), let q = m.1 ?? m.2 {
+            return search("https://www.youtube.com/results", "search_query", q)
+        }
+        if let m = t.wholeMatch(of: #/(?i)(?:google|search google for|search the web for) (.+)|search (?:for )?(.+) on google/#), let q = m.1 ?? m.2 {
+            return search("https://www.google.com/search", "q", q)
+        }
+        guard let m = t.wholeMatch(of: #/(?i)(?:open up|open|launch|start|go to|switch to) (.+)/#) else { return nil }
+        let what = String(m.1)
+        if what.wholeMatch(of: #/(https?:\/\/)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(\/\S*)?/#) != nil {
+            return ["do": "open_url", "url": what.contains("://") ? what : "https://" + what]
+        }
+        // only a name that is wholly an installed app's name: "open notes from the meeting" is not the Notes app
+        func words(_ s: String) -> Set<String> { Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
+        let asked = words(what).subtracting(["the", "my", "app", "application", "browser"])
+        guard !asked.isEmpty, let app = Agent.app(named: what, among: apps), asked.isSubset(of: words(app)) else { return nil }
+        return ["do": "open_app", "name": app]
     }
 
     /// One spoken or typed request, start to finish.
@@ -107,6 +142,21 @@ public final class Pilot {
         } else {
             request = text
             trail = []
+            failed = []
+        }
+
+        // "open Chrome", "go to github.com": nothing to think about, so no model is asked
+        if !request.contains("\n"), let quick = Pilot.instant(request, apps: Agent.installedApps()) {
+            onState?(.acting, "")
+            let r = run([quick])
+            switch r["status"] as? String {
+            case "done":
+                log.write(["do": "instant"])
+                let what = quick["name"] as? String ?? URL(string: quick["url"] as? String ?? "")?.host?.replacingOccurrences(of: "www.", with: "") ?? "it"
+                return finish(.idle, "done", "Opened \(what).")
+            case "error": break  // it did not work as a shortcut: the model gets the request, and is told what failed
+            default: return finish(.stopped, r["status"] as? String ?? "error", detail(r))  // a rule or the person said no
+            }
         }
 
         if let hit = recipes.find(request) {
@@ -133,14 +183,21 @@ public final class Pilot {
         func stuck(_ why: String, _ line: String) -> [String: Any] {
             !cloud && config.brain == "auto" && (claudeConnected || apiKey() != nil) ? handOff(why) : finish(.stopped, "error", line)
         }
+        // A task Claude was paid to work out is kept, so the same request replays next time with no model at all.
+        func finished(_ line: String) -> [String: Any] {
+            if cloud, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
+                recipes.save(recipe)
+            }
+            return finish(.idle, "done", line)
+        }
         var failures = 0
-        for _ in 0..<(cloud ? 8 : 4) {
+        for _ in 0..<(cloud ? 8 : 6) {
             onState?(cloud ? .thinkingClaude : .thinkingLocal, text)
             let plan: Plan
             do {
                 // Claude only gets a screen the settings allow out of this Mac
                 plan = try brain.plan(request: request, screen: cloud ? cloudScreen() : agent.read(),
-                                      history: trail.map { Pilot.describe($0, label: $0["label"] as? String) }, key: key)
+                                      history: trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed, key: key)
             } catch {
                 log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
                 return stuck("the local model did not answer", "\(error)")
@@ -153,12 +210,12 @@ public final class Pilot {
                 if config.brain == "local" { return finish(.stopped, "error", "That needs Claude, and Glide is set to local only.") }
                 return handOff(why)
             }
-            if plan.actions.isEmpty { return finish(.idle, "done", plan.say) }
+            if plan.actions.isEmpty { return finished(plan.say) }
             onState?(.acting, plan.say)
             let r = run(plan.actions)
             switch r["status"] as? String {
             case "done":
-                if plan.done { return finish(.idle, "done", plan.say) }
+                if plan.done { return finished(plan.say) }
             case "ask_user":
                 question = detail(r)
                 return finish(.idle, "ask_user", question ?? "")
@@ -169,7 +226,7 @@ public final class Pilot {
                 return finish(.stopped, r["status"] as? String ?? "error", detail(r))
             }
         }
-        return stuck("the local model did not finish in 4 rounds", "I could not finish that.")
+        return stuck("the local model did not finish in 6 rounds", "I could not finish that.")
     }
 
     private var lastStatus = ""
@@ -245,12 +302,17 @@ public final class Pilot {
             return ["status": "ok", "trusted": agent.trusted, "brain": config.brain, "claude": claudeConnected, "recipes": recipes.all.count]
         case "screen":
             return cloudScreen(app: msg["app"] as? String)
+        case "tile_check":
+            return agent.tileCheck()
+        case "browser_windows":
+            return ["status": "ok", "windows": agent.browserWindows(closeBlank: msg["close_blank"] as? Bool ?? false)]
         case "run":
             guard let actions = msg["actions"] as? [[String: Any]] else { return ["status": "error", "detail": "run needs \"actions\""] }
             onState?(.acting, "")
             if let told = msg["request"] as? String, !told.isEmpty, told != request {  // Claude started a different task
                 request = told
                 trail = []
+                failed = []
             }
             let r = run(actions)
             if r["status"] as? String != "done" { onState?(.thinkingClaude, detail(r)) }

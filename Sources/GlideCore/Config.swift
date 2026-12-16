@@ -18,8 +18,13 @@ public struct Config: Codable {
     /// Stop the moment the person uses the mouse or keyboard.
     public var stopOnTouch = true
 
-    /// Say replies out loud.
-    public var speak = true
+    /// Say replies out loud as well as writing them. Off: the written line on screen is the reply.
+    public var speak = false
+    /// Keep the microphone open and act when a request starts with the name below. Off until the person turns it on.
+    public var wake = false
+    public var wakeName = "Jarvis"
+    /// The key held to talk: Right Option, Right Command or Right Control.
+    public var talkKey = "Right Option"
     public var localURL = "http://localhost:1234"
     public var plannerModel = "qwen4-abliterated"
     public var grounderModel = "holo-3.1-0.8b"
@@ -32,6 +37,14 @@ public struct Config: Codable {
         "Finder": "cmd+shift+g go to a folder path, cmd+n new window, cmd+shift+d Desktop, cmd+alt+l Downloads.",
         "Mail": "cmd+n new message, cmd+r reply, cmd+shift+d sends (always ask_user first).",
         "Notes": "cmd+n new note.",
+    ]
+    /// Well-known sites nobody needs to be asked about, on top of the person's own list below. Whole domains, so a look-alike address still asks.
+    public static let knownSites = [
+        "whatsapp.com", "twitter.com", "gmail.com", "zoom.us", "canva.com", "reddit.com", "microsoft.com", "office.com", "live.com", "outlook.com",
+        "bing.com", "duckduckgo.com", "openai.com", "anthropic.com", "figma.com", "dropbox.com", "spotify.com", "netflix.com", "telegram.org",
+        "discord.com", "twitch.tv", "pinterest.com", "medium.com", "stackoverflow.com", "tiktok.com", "threads.com", "quora.com", "icloud.com",
+        "yahoo.com", "nytimes.com", "bbc.com", "bbc.co.uk", "imdb.com", "airtable.com", "asana.com", "trello.com", "calendly.com", "vimeo.com",
+        "booking.com", "airbnb.com", "skyscanner.com", "makemytrip.com", "flipkart.com", "zomato.com", "swiggy.com", "blinkit.com",
     ]
     /// Sites Glide may open without asking.
     public var trustedHosts = [

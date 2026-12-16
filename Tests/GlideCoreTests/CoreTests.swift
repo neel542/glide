@@ -339,3 +339,109 @@ import Testing
     r = ask("claude", key: "test-key", claude: (200, giveUp))
     #expect(said(r) == "Claude could not do this one: too hard" && toClaude().count == 1)
 }
+
+@Test func theNameStartsARequestAndNothingElseDoes() {
+    #expect(Wake.command(in: "Jarvis, open Calculator.", name: "Jarvis") == "open Calculator")
+    #expect(Wake.command(in: "Hey Jarvis open Chrome", name: "Jarvis") == "open Chrome")
+    #expect(Wake.command(in: "jarvis.", name: "Jarvis") == "")  // the name alone: Glide then listens for the request
+    #expect(Wake.command(in: "Jervis, what time is it?", name: "Jarvis") == "what time is it")  // one letter off in a long name
+    #expect(Wake.command(in: "Hey Glide, search for red socks", name: "hey glide") == "search for red socks")
+    #expect(Wake.command(in: "Open Calculator", name: "Jarvis") == nil)
+    #expect(Wake.command(in: "I told Jarvis to delete it", name: "Jarvis") == nil)  // the name in the middle of talk is not a call
+    #expect(Wake.command(in: "Travis, open it", name: "Jarvis") == nil)
+    #expect(Wake.command(in: "Mac, open it", name: "Max") == nil)  // a short name must be exact
+    #expect(Wake.command(in: "Jarvis, open it", name: "") == nil)
+    #expect(Wake.command(in: "", name: "Jarvis") == nil)
+}
+
+@Test func speechIsCutWhereTheSpeakerPauses() {
+    let rate = 16_000.0
+    func sound(_ seconds: Double, _ loudness: Float) -> [Float] {
+        (0..<Int(seconds * rate)).map { loudness * sin(Float($0) * 0.3) }
+    }
+    func clips(_ samples: [Float]) -> [[Float]] {
+        var cut = Utterances(), out: [[Float]] = []
+        for start in stride(from: 0, to: samples.count, by: 1024) {
+            if let clip = cut.feed(Array(samples[start..<min(start + 1024, samples.count)]), rate: rate) { out.append(clip) }
+        }
+        return out
+    }
+    let hush = sound(1.5, 0.001)
+    let one = clips(hush + sound(1, 0.2) + hush)
+    #expect(one.count == 1)
+    #expect((1.5...2.4).contains(Double(one.first?.count ?? 0) / rate))  // the second of speech, its lead-in and the pause that ended it
+    #expect(clips(hush + sound(1, 0.2) + hush + sound(0.6, 0.2) + hush).count == 2)
+    #expect(clips(hush + sound(0.1, 0.5) + hush).isEmpty)  // a click
+    #expect(clips(hush + hush).isEmpty)
+    #expect(clips(hush + sound(40, 0.2)).count == 2)  // nobody pauses: cut at 15 seconds so it never grows without end
+}
+
+@Test func theNameCountsAsItSounds() {
+    for heard in ["Jarwis, open Chrome", "Hey Charvis open Chrome", "Javis. Open Chrome.", "Jar vis, open Chrome", "Um, Jarviz open Chrome", "Garvis, open Chrome"] {
+        #expect(Wake.command(in: heard, name: "Jarvis")?.lowercased() == "open chrome", "\(heard)")
+    }
+    for heard in ["Service open Chrome", "Davis, open Chrome", "Travis open Chrome", "Harvest open Chrome", "Jar of honey", "Just open Wikipedia for me please"] {
+        #expect(Wake.command(in: heard, name: "Jarvis") == nil, "\(heard)")
+    }
+}
+
+@Test func aSpokenAppNameFindsTheInstalledApp() {
+    let installed = ["Google Chrome", "Calculator", "Microsoft Word", "Notes", "Stickies", "App Store", "System Settings", "Visual Studio Code", "Google Chrome Canary"]
+    #expect(Agent.app(named: "Chrome", among: installed) == "Google Chrome")  // the shortest that fits, not Canary
+    #expect(Agent.app(named: "the calculator app", among: installed) == "Calculator")
+    #expect(Agent.app(named: "word", among: installed) == "Microsoft Word")
+    #expect(Agent.app(named: "notes", among: installed) == "Notes")
+    #expect(Agent.app(named: "Settings", among: installed) == "System Settings")
+    #expect(Agent.app(named: "Google Chrome browser", among: installed) == "Google Chrome")
+    #expect(Agent.app(named: "Photoshop", among: installed) == nil)  // not installed: the system's own lookup gets the last word
+    #expect(Agent.app(named: "the app", among: installed) == nil)
+}
+
+@Test func fourWindowsMakeTwoByTwo() {
+    let area = CGRect(x: 0, y: 25, width: 1920, height: 1000)
+    #expect(Agent.grid(4, in: area) == [
+        CGRect(x: 0, y: 25, width: 960, height: 500), CGRect(x: 960, y: 25, width: 960, height: 500),
+        CGRect(x: 0, y: 525, width: 960, height: 500), CGRect(x: 960, y: 525, width: 960, height: 500),
+    ])
+    #expect(Agent.grid(2, in: area).map(\.width) == [960, 960])  // side by side, full height
+    #expect(Agent.grid(2, in: area)[1].height == 1000)
+    #expect(Agent.grid(5, in: area).map(\.minY) == [25, 25, 25, 525, 525])  // three across, two rows
+    #expect(Agent.urls("https://en.wikipedia.org/wiki/MrBeast youtube.com/@MrBeast, not a url x.com/MrBeast").map(\.host) == ["en.wikipedia.org", "youtube.com", "x.com"])
+}
+
+@Test func tiledPagesAreJudgedOneByOne() {
+    let c = Config()
+    func judge(_ urls: String) -> Verdict {
+        Agent.judge(["do": "open_tiled", "urls": urls], element: nil, focusedRole: nil, app: nil, host: nil, config: c)
+    }
+    #expect(judge("https://en.wikipedia.org/wiki/MrBeast https://web.whatsapp.com") == .allow)
+    if case .confirm(let why) = judge("https://youtube.com https://whatsapp.com.evil.io https://x.com") { #expect(why.contains("whatsapp.com.evil.io")) } else { Issue.record("a look-alike site must ask") }
+    if case .deny = judge("https://youtube.com ftp://files.example.com/x") {} else { Issue.record("one refused page refuses them all") }
+    #expect(Agent.urls("https://youtube.com file:///etc/passwd").count == 1)  // an address that is not a web page is never opened at all
+}
+
+@Test func aTabIsFoundByTheSiteItsTitleNames() {
+    #expect(Agent.siteName("web.whatsapp.com") == "whatsapp")
+    #expect(Agent.siteName("en.wikipedia.org") == "wikipedia")
+    #expect(Agent.siteName("www.bbc.co.uk") == "bbc")
+    for title in ["WhatsApp", "(2) WhatsApp", "whatsapp"] { #expect(Agent.tab(title, names: "whatsapp"), "\(title)") }
+    #expect(Agent.tab("MrBeast - Wikipedia", names: "wikipedia"))
+    #expect(!Agent.tab("whatsapp download - Google Search", names: "whatsapp"))
+    #expect(!Agent.tab("New Tab", names: "whatsapp"))
+}
+
+@Test func plainRequestsNeedNoModel() {
+    let apps = ["Google Chrome", "Notes", "Calculator", "Microsoft Word"]
+    func go(_ s: String) -> String? { Pilot.instant(s, apps: apps).map { ($0["name"] ?? $0["url"]) as? String ?? "" } }
+    #expect(go("Open Chrome") == "Google Chrome")
+    #expect(go("hey, can you open the calculator app please") == nil)  // a comma after "hey" is not this simple; the model takes it
+    #expect(go("can you open the calculator app please") == "Calculator")
+    #expect(go("go to github.com") == "https://github.com")
+    #expect(go("open https://example.com/a?b=1") == "https://example.com/a?b=1")
+    #expect(go("google best air fryer india") == "https://www.google.com/search?q=best%20air%20fryer%20india")
+    #expect(go("search for lofi music on youtube") == "https://www.youtube.com/results?search_query=lofi%20music")
+    // not that simple: these go to the model
+    for hard in ["open notes from the meeting", "open WhatsApp", "search for Mummy", "open the latest email from Meera", "open Chrome and go to Gmail", "start four new Chrome windows"] {
+        #expect(Pilot.instant(hard, apps: apps) == nil, "\(hard)")
+    }
+}

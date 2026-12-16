@@ -10,7 +10,8 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Glide listens while you hold Right Option, and turns what you say into text on this Mac.</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Glide listens while you hold Right Option, or for its name when you turn that on, and turns what you say into text on this Mac.</string>
 </dict>
 </plist>

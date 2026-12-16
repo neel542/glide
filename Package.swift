@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(name: "GlideCore"),
         .target(name: "GlideHUD"),
-        .target(name: "GlideVoice", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
+        .target(name: "GlideVoice", dependencies: ["GlideCore", .product(name: "FluidAudio", package: "FluidAudio")]),
         .target(name: "GlideMCP"),
         .executableTarget(name: "Glide", dependencies: ["GlideCore", "GlideHUD", "GlideVoice", "GlideMCP"]),
         // Without Xcode (Command Line Tools only) the compiler finds the test macros on some runs and not on others, so point at them.

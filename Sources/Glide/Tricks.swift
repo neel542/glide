@@ -47,7 +47,8 @@ func runTricks(_ path: String, config: Config) -> Int32 {
 
         let plan: Plan
         do {
-            plan = try brain.plan(request: request, screen: ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n")])
+            plan = try brain.plan(request: request, screen: ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n")],
+                                  history: c["history"] as? [String] ?? [])
         } catch {
             print("ERROR    \(name): \(error)")
             tally["error", default: 0] += 1

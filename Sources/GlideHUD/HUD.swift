@@ -27,12 +27,15 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         case .stopped:
             guard panel?.isVisible == true else { return } // nothing on screen to stop
             stage.apply(.stopped, activate: false, reduce: reduceMotion)
-            hide(after: stage.hasText ? 2.5 : 0.35) // a reason on screen stays long enough to read
+            hide(after: stage.hasText ? stage.readTime : 0.35) // a reason on screen stays long enough to read
         default:
             if wasHidden { show() }
             stage.apply(new, activate: wasHidden, reduce: reduceMotion)
         }
     }
+
+    /// How long the text now showing should stay up so it can be read.
+    public var readTime: Double { stage.readTime }
 
     public func text(_ line: String) { stage.set(text: line, animated: panel?.isVisible == true) }
 

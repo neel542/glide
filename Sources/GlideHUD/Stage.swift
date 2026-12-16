@@ -28,7 +28,7 @@ extension HUDState {
     private var color = HUDState.listening.tint
     private var text = "", steps: [String] = [], done = 0
     private var scale: CGFloat = 2
-    private let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    private let titleFont = NSFont.systemFont(ofSize: 14, weight: .medium)
     private let stepFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private let tagFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     private let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
@@ -80,6 +80,7 @@ extension HUDState {
         title.font = titleFont; title.fontSize = titleFont.pointSize
         title.foregroundColor = NSColor(white: 1, alpha: 0.95).cgColor
         title.truncationMode = .end
+        title.isWrapped = true  // a written answer takes the lines it needs
 
         root.addSublayer(cursor)
         cursor.bounds = CGRect(x: 0, y: 0, width: 24, height: 24); cursor.opacity = 0
@@ -136,9 +137,13 @@ extension HUDState {
     private func layoutPill(duration: Double) {
         let rs = rows()
         var w: CGFloat = 44, h: CGFloat = 44
+        var th: CGFloat = 18  // how tall the text is: one line, or up to eight when an answer wraps
         if !text.isEmpty || !rs.isEmpty {
             let tw = max(measure(text, titleFont), rs.map { 18 + measure($0.1, stepFont) }.max() ?? 0)
             w = min(max(tw + 44 + 20, 200), 560)
+            let box = (text as NSString).boundingRect(with: CGSize(width: w - 64, height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: titleFont])
+            th = min(max(18, ceil(box.height) + 1), 8 * 18)
+            h += th - 18
             if !rs.isEmpty { h += CGFloat(rs.count) * 18 + 6 }
         }
         let f = CGRect(x: ((root.bounds.width - w) / 2).rounded(), y: root.bounds.height - topInset - h, width: w, height: h)
@@ -149,12 +154,12 @@ extension HUDState {
         pill.frame = f
         pill.shadowPath = CGPath(roundedRect: pill.bounds, cornerWidth: 22, cornerHeight: 22, transform: nil)
         orb.position = CGPoint(x: 22, y: h - 22)
-        title.frame = CGRect(x: 44, y: h - 31, width: w - 64, height: 18)
+        title.frame = CGRect(x: 44, y: h - 13 - th, width: w - 64, height: th)
         title.string = text
-        list.frame = CGRect(x: 44, y: 0, width: w - 64, height: h - 40)
+        list.frame = CGRect(x: 44, y: 0, width: w - 64, height: h - 22 - th)
         list.sublayers = nil
         for (i, r) in rs.enumerated() {
-            let y = h - 40 - CGFloat(i + 1) * 18
+            let y = h - 22 - th - CGFloat(i + 1) * 18
             let icon = CAShapeLayer()
             icon.frame = CGRect(x: 0, y: y + 4, width: 10, height: 10)
             switch r.0 {
@@ -185,6 +190,8 @@ extension HUDState {
     // MARK: content
 
     var hasText: Bool { !text.isEmpty }
+    /// Seconds the text needs to be read: 2.5 for a word or two, up to 15 for a long answer.
+    var readTime: Double { max(2.5, min(15, Double(text.count) / 14)) }
 
     func set(text: String, animated: Bool) { self.text = text; layoutPill(duration: animated ? 0.2 : 0) }
 

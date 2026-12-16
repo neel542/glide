@@ -84,6 +84,8 @@ public final class Agent {
     public var onTarget: ((CGRect?, String) -> Void)?
     public var onResult: (([String: Any]) -> Void)?
     private var since = CFAbsoluteTimeGetCurrent()
+    private var lastMoves: [[Int32]] = []  // what Accessibility answered when windows were last tiled
+    private var fullScreenLeft: [AXUIElement] = []  // the browser windows that tiling took out of full screen
     private var moved = false  // a step just opened an app or a link, so the screen that was read is no longer the one in front
     private var movedSite: String?
 
@@ -157,9 +159,20 @@ public final class Agent {
             let role = config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
             v = config.askBeforeCommit ? Guard.key(chord: a["keys"] as? String ?? "", focusedRole: role) : .allow
         case "open_url":
-            v = Guard.openURL(a["url"] as? String ?? "", trusted: config.trustedHosts)
+            v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts)
             if case .confirm = v, !config.askBeforeLinks { v = .allow }
             return v
+        case "open_tiled":  // every page is judged as its own link: one refusal refuses them all, and the unfamiliar ones are asked about together
+            var unknown: [String] = []
+            for u in urls(a["urls"] as? String ?? "") {
+                switch Guard.openURL(u.absoluteString, trusted: Config.knownSites + config.trustedHosts) {
+                case .deny(let why): return .deny(why)
+                case .confirm: unknown.append(u.host ?? "")
+                case .allow: break
+                }
+            }
+            if unknown.isEmpty || !config.askBeforeLinks { return .allow }
+            return .confirm("\(unknown.joined(separator: ", ")) \(unknown.count == 1 ? "is" : "are") not on your trusted sites. A link taken from the screen can be a trap.")
         default: return .allow
         }
         if let app {
@@ -240,6 +253,192 @@ public final class Agent {
     }
 
     public var trusted: Bool { AXIsProcessTrusted() }
+
+    // MARK: windows and tabs
+
+    static func urls(_ list: String) -> [URL] {
+        list.split { $0 == " " || $0 == "\n" || $0 == "," }.compactMap { part in
+            URL(string: part.contains("://") ? String(part) : "https://" + part).flatMap { ($0.host ?? "").contains(".") ? $0 : nil }  // a word is not an address
+        }
+    }
+
+    /// Equal tiles for `count` windows inside `area`: up to three side by side, more in rows (four make two by two).
+    static func grid(_ count: Int, in area: CGRect) -> [CGRect] {
+        let cols = count <= 3 ? max(count, 1) : Int(Double(count).squareRoot().rounded(.up))
+        let rows = Int((Double(count) / Double(cols)).rounded(.up))
+        let w = (area.width / CGFloat(cols)).rounded(.down), h = (area.height / CGFloat(max(rows, 1))).rounded(.down)
+        return (0..<count).map { CGRect(x: area.minX + CGFloat($0 % cols) * w, y: area.minY + CGFloat($0 / cols) * h, width: w, height: h) }
+    }
+
+    /// The main screen without the menu bar and the Dock, measured the way Accessibility measures: from the top-left of the first screen.
+    static func desk() -> CGRect {
+        let read = { () -> CGRect in
+            guard let screen = NSScreen.main ?? NSScreen.screens.first, let first = NSScreen.screens.first else { return .zero }
+            let v = screen.visibleFrame
+            return CGRect(x: v.minX, y: first.frame.height - v.maxY, width: v.width, height: v.height)
+        }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+    }
+
+    /// Takes a window out of full screen and waits for the animation. True when it was full screen.
+    static func leaveFullScreen(_ window: AXUIElement) -> Bool {
+        guard (axCopy(window, "AXFullScreen") as? Bool) == true else { return false }
+        AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        while (axCopy(window, "AXFullScreen") as? Bool) == true, CFAbsoluteTimeGetCurrent() - t0 < 3 { CFRunLoopRunInMode(.defaultMode, 0.1, false) }
+        CFRunLoopRunInMode(.defaultMode, 0.6, false)  // the window is still sliding into place when the flag has already changed
+        return true
+    }
+
+    static func windows(of pid: pid_t) -> [AXUIElement] {
+        ((axCopy(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter {
+            axCopy($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+        }
+    }
+
+    /// Moves and sizes a window. Returns what Accessibility answered to each step (0 is success), for the tile check.
+    @discardableResult static func move(_ window: AXUIElement, to frame: CGRect) -> [Int32] {
+        var p = frame.origin, s = frame.size
+        guard let point = AXValueCreate(.cgPoint, &p), let size = AXValueCreate(.cgSize, &s) else { return [-1] }
+        // position, size, position: a window too big to fit where it was sent only moves all the way once it is smaller
+        return [(kAXPositionAttribute, point), (kAXSizeAttribute, size), (kAXPositionAttribute, point)].map {
+            AXUIElementSetAttributeValue(window, $0.0 as CFString, $0.1).rawValue
+        }
+    }
+
+    /// Opens each page in its own browser window and lays the windows out as equal tiles. Returns the windows, in the order of the pages.
+    // shortcut: Chromium browsers only (Chrome, Edge, Brave, Vivaldi, Opera), the ones that take --new-window; Safari and Firefox need their own way in
+    func openTiled(_ pages: [URL]) throws -> [AXUIElement] {
+        try needTrust()
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!), let id = Bundle(url: browser)?.bundleIdentifier,
+              ["chrome", "chromium", "brave", "edgemac", "vivaldi", "opera"].contains(where: id.lowercased().contains) else {
+            throw Fail("pages side by side in their own windows work in Chrome, Edge and Brave, and this Mac's default browser is another one")
+        }
+        func open() -> [AXUIElement] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map { Agent.windows(of: $0.processIdentifier) } ?? []
+        }
+        // A new window copies the full screen of the window in front, and a full-screen window cannot be moved (measured: the move is refused).
+        // So the browser's own window leaves full screen first, and any new one that still arrives full screen does the same.
+        fullScreenLeft = open().filter(Agent.leaveFullScreen)
+        var mine: [AXUIElement] = []
+        for page in pages {
+            let seen = open()
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = ["-n", "-a", browser.path, "--args", "--new-window", page.absoluteString]
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            // each window is waited for before the next is asked for, so the tiles come in the order of the pages
+            let t0 = CFAbsoluteTimeGetCurrent()
+            var new: AXUIElement?
+            while new == nil, CFAbsoluteTimeGetCurrent() - t0 < 6 {
+                CFRunLoopRunInMode(.defaultMode, 0.05, false)
+                new = open().first { w in !seen.contains { CFEqual($0, w) } }
+            }
+            guard let new else { throw Fail("the browser did not open a window for \(page.host ?? "a page")") }
+            _ = Agent.leaveFullScreen(new)
+            mine.append(new)
+        }
+        lastMoves = zip(mine, Agent.grid(mine.count, in: Agent.desk())).map { Agent.move($0, to: $1) }
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+        since = CFAbsoluteTimeGetCurrent()  // the new windows are Glide's doing, not the person taking over
+        return mine
+    }
+
+    /// The default browser's windows as numbers only (no titles): is it a blank page, is it full screen, where is it. With `closeBlank`, blank ones are closed.
+    public func browserWindows(closeBlank: Bool = false) -> [[String: Any]] {
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!), let id = Bundle(url: browser)?.bundleIdentifier,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return [] }
+        return Agent.windows(of: app.processIdentifier).map { w in
+            let blank = (axCopy(w, kAXTitleAttribute) as? String ?? "").hasPrefix("about:blank")
+            let full = (axCopy(w, "AXFullScreen") as? Bool) ?? false
+            var closed = false
+            if closeBlank, blank {
+                if full { AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanFalse); CFRunLoopRunInMode(.defaultMode, 1.5, false) }
+                if let close = axElement(axCopy(w, kAXCloseButtonAttribute)) { closed = AXUIElementPerformAction(close, kAXPressAction as CFString) == .success }
+            }
+            return ["blank": blank, "fullscreen": full, "frame": "\(axFrame(w) ?? .zero)", "closed": closed]
+        }
+    }
+
+    /// A check of the one part of tiling that depends on the browser: two blank pages are opened side by side, measured, and closed again.
+    public func tileCheck() -> [String: Any] {
+        let front = NSWorkspace.shared.frontmostApplication  // the person's app gets its place back afterwards
+        defer { front?.activate() }
+        do {
+            let windows = try openTiled([URL(string: "about:blank")!, URL(string: "about:blank")!])
+            CFRunLoopRunInMode(.defaultMode, 0.5, false)
+            let want = Agent.grid(2, in: Agent.desk()), got = windows.map { axFrame($0) ?? .zero }
+            let ok = zip(want, got).allSatisfy { w, g in
+                abs(w.minX - g.minX) < 8 && abs(w.minY - g.minY) < 8 && abs(w.width - g.width) < 8 && abs(w.height - g.height) < 8
+            }
+            for w in windows { if let close = axElement(axCopy(w, kAXCloseButtonAttribute)) { AXUIElementPerformAction(close, kAXPressAction as CFString) } }
+            for w in fullScreenLeft { AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanTrue) }  // a check leaves things as it found them
+            return ["status": ok ? "ok" : "error", "want": want.map { "\($0)" }, "got": got.map { "\($0)" }, "answers": lastMoves, "left_full_screen": fullScreenLeft.count]
+        } catch {
+            return ["status": "error", "detail": "\(error)"]
+        }
+    }
+
+    /// "whatsapp" for web.whatsapp.com, "wikipedia" for en.wikipedia.org, "bbc" for www.bbc.co.uk.
+    static func siteName(_ host: String) -> String {
+        let labels = host.lowercased().split(separator: ".").map(String.init)
+        guard labels.count >= 2 else { return labels.first ?? "" }
+        let twoPart = labels.count >= 3 && labels[labels.count - 1].count == 2 && labels[labels.count - 2].count <= 3  // co.uk, com.au
+        return labels[labels.count - (twoPart ? 3 : 2)]
+    }
+
+    /// Does this tab title name the site? "WhatsApp", "(2) WhatsApp" and "MrBeast - Wikipedia" do; "whatsapp download - Google Search" names Google.
+    static func tab(_ title: String, names site: String) -> Bool {
+        var t = title.lowercased().trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("("), let end = t.firstIndex(of: ")") { t = t[t.index(after: end)...].trimmingCharacters(in: .whitespaces) }  // "(2) " unread
+        if t == site { return true }
+        // the dashes and dots sites put between a page's name and their own, written as code points
+        return [" - ", " | ", " \u{2013} ", " \u{2014} ", " \u{00B7} ", " \u{2022} "].contains { t.hasSuffix($0 + site) || t.hasPrefix(site + $0) }
+    }
+
+    /// A tab the default browser already has on this site, so "go to WhatsApp" lands on the open one instead of a second copy.
+    // shortcut: found by the tab's title, since a background tab's address cannot be read; a tab whose title does not carry the site's name is not found and the link opens as usual
+    static func openTab(for url: URL) -> (tab: AXUIElement, window: AXUIElement, app: NSRunningApplication)? {
+        guard let host = url.host, let browser = NSWorkspace.shared.urlForApplication(toOpen: url), let id = Bundle(url: browser)?.bundleIdentifier,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
+        let site = siteName(host)
+        for window in windows(of: app.processIdentifier) {
+            var queue = [(window, 0)], looked = 0
+            while !queue.isEmpty, looked < 600 {
+                let (e, depth) = queue.removeFirst()
+                looked += 1
+                let role = axCopy(e, kAXRoleAttribute) as? String ?? ""
+                if role == "AXWebArea" { continue }  // the page itself is not searched, only the browser's own frame
+                if role == kAXRadioButtonRole || role == "AXTab" {
+                    let title = axCopy(e, kAXTitleAttribute) as? String ?? axCopy(e, kAXDescriptionAttribute) as? String ?? ""
+                    if tab(title, names: site) { return (e, window, app) }
+                } else if depth < 7 {
+                    queue += ((axCopy(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { ($0, depth + 1) }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The installed app a spoken name means: "Chrome" is Google Chrome, "the calculator app" is Calculator.
+    /// An exact name wins. Otherwise the shortest app name that has every asked word, or the longest app name found inside what was asked.
+    static func app(named asked: String, among installed: [String]) -> String? {
+        func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        if let exact = installed.first(where: { $0.caseInsensitiveCompare(asked) == .orderedSame }) { return exact }
+        let want = words(asked).filter { !["the", "my", "app", "application", "browser"].contains($0) }
+        if want.isEmpty { return nil }
+        if let has = installed.filter({ want.allSatisfy(words($0).contains) }).min(by: { $0.count < $1.count }) { return has }
+        return installed.filter { !words($0).isEmpty && words($0).allSatisfy(want.contains) }.max { $0.count < $1.count }
+    }
+
+    static func installedApps() -> [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"]
+            .flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
+            .filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+    }
 
     private func needTrust() throws {
         guard trusted else { throw Fail("Accessibility is off for Glide") }
@@ -371,13 +570,24 @@ public final class Agent {
         case "open_url":
             guard let url = a["url"] as? String else { throw Fail("open_url needs \"url\"") }
             _ = try gate(a, "Open \(url)", app: nil, host: nil)
+            // "go to WhatsApp" with WhatsApp already open in the browser means that tab, not a second copy of the site
+            if let u = URL(string: url), u.path.count <= 1, u.query == nil, u.fragment == nil, let found = Agent.openTab(for: u) {
+                let r = launch(["url": url, "tab": "already open"]) {
+                    AXUIElementPerformAction(found.window, kAXRaiseAction as CFString)
+                    AXUIElementPerformAction(found.tab, kAXPressAction as CFString)
+                    found.app.activate()
+                }
+                (moved, movedSite) = (true, u.host?.lowercased())
+                return r
+            }
             let r = launch(["url": url]) { NSWorkspace.shared.open(URL(string: url)!) }
             (moved, movedSite) = (true, URL(string: url)?.host?.lowercased())
             return r
 
         case "open_app":
             // the name goes to the system's app lookup, never a path, so a plan cannot launch an arbitrary file
-            guard let name = a["name"] as? String, !name.contains("/") else { throw Fail("open_app needs an app \"name\"") }
+            guard let asked = a["name"] as? String, !asked.contains("/") else { throw Fail("open_app needs an app \"name\"") }
+            let name = Agent.app(named: asked, among: Agent.installedApps()) ?? asked
             var found = true
             let r = launch(["name": name]) {
                 let p = Process()
@@ -388,9 +598,17 @@ public final class Agent {
                 p.waitUntilExit()
                 found = found && p.terminationStatus == 0
             }
-            guard found else { throw Fail("no app named \(name)") }
+            guard found else { throw Fail("\(asked) is not installed on this Mac") }
             (moved, movedSite) = (true, nil)
             return r
+
+        case "open_tiled":
+            let pages = Agent.urls(a["urls"] as? String ?? "")
+            guard (2...6).contains(pages.count) else { throw Fail("open_tiled needs two to six urls, separated by spaces") }
+            _ = try gate(a, "Open \(pages.count) pages side by side", app: nil, host: nil)
+            _ = try openTiled(pages)
+            (moved, movedSite) = (true, nil)
+            return ["pages": pages.count]
 
         case "wait_for":
             // a page load goes quiet between bursts, so this waits for a longer silence, or for the page to say it is done

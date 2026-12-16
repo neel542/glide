@@ -3,14 +3,15 @@ import AVFoundation
 import GlideCore
 import GlideHUD
 import GlideVoice
+import SwiftUI
 
-/// The menu-bar app: joins the voice, the overlay, the pilot and the local socket.
+/// The app: joins the window, the menu-bar menu, the voice, the overlay, the pilot and the local socket.
 @MainActor
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject {
     let support: URL
     let socketPath: String
     let configFile: URL
-    var config: Config
+    @Published var config: Config
     let hud = HUD()
     let voice = Voice()
     let recorder = Recorder()
@@ -22,7 +23,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pressure: DispatchSourceMemoryPressure?
     var voiceReady = false
     var listening = false
-    var shown = HUDState.idle
+    @Published var shown = HUDState.idle  // what the overlay shows, which the window's ring follows
+    @Published var last = ""  // the last line Glide showed, repeated in the window
+    @Published var status = Status()
+    @Published var typing = ""  // what is in the window's request box
+    @Published var overheard = ""  // the last thing the waiting microphone heard, shown in the window while it is open and kept nowhere else
+    var settling = 0  // goes up each time the microphone changes under the wait for the name
+    var window: NSWindow?
+    var lastApp: NSRunningApplication?  // the app in front before Glide's own window: the one a request is about
+    var armedUntil = Date.distantPast  // after the name alone, or a question from Glide, the next thing said is the request
+    let testCopy = ProcessInfo.processInfo.environment["GLIDE_HOME"] != nil
     var changes = 0  // goes up whenever the overlay changes, so a delayed hide only acts if nothing happened since
 
     init(support: URL, socketPath: String) {
@@ -55,7 +65,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async { self.hud.steps(lines, done: done) } }
         pilot.say = { [unowned self] text in DispatchQueue.main.async { self.speak(text) } }
         // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
-        if ProcessInfo.processInfo.environment["GLIDE_HOME"] != nil { pilot.apiKey = { nil } }
+        if testCopy { pilot.apiKey = { nil } }
         self.pilot = pilot
 
         let work = work, log = log!
@@ -70,6 +80,39 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 if cmd == "menu" {  // the menu as text, for checks: a script cannot open a menu-bar menu
                     return ["status": "ok", "menu": DispatchQueue.main.sync { MainActor.assumeIsolated { self.menuText() } }]
+                }
+                if cmd == "window" {  // opens the window, or with "png" draws it into that file without showing it, for checks
+                    let png = msg["png"] as? String
+                    if let text = msg["hud"] as? String, let png {  // the overlay with this text instead, drawn the same way
+                        let tiff = DispatchQueue.main.sync { MainActor.assumeIsolated { HUD.preview(.acting, text: text, steps: [], done: 0, size: CGSize(width: 900, height: 260)).tiffRepresentation } }
+                        let ok = (try? tiff.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }?.write(to: URL(fileURLWithPath: png))) != nil
+                        return ["status": ok ? "ok" : "error"]
+                    }
+                    return ["status": DispatchQueue.main.sync { MainActor.assumeIsolated { self.openWindow(png: png) } } ? "ok" : "error"]
+                }
+                if cmd == "bar" {  // opens the type bar, as a tap of the talk key does; with "png", draws it to that file without showing it
+                    return DispatchQueue.main.sync { MainActor.assumeIsolated {
+                        guard let png = msg["png"] as? String else {
+                            self.openBar()
+                            return ["status": "ok", "open": self.bar.isVisible, "key": self.bar.isKeyWindow, "front": NSApp.isActive]
+                        }
+                        self.bar.open(hint: "Ask \(self.config.wakeName), or say what to do")
+                        self.bar.orderOut(nil)
+                        guard let view = self.bar.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return ["status": "error"] }
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        return ["status": (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))) != nil ? "ok" : "error"]
+                    } }
+                }
+                if cmd == "hud" {  // is the overlay really on screen? The app's own answer, for checks
+                    return DispatchQueue.main.sync { MainActor.assumeIsolated {
+                        ["status": "ok", "hidden": NSApp.isHidden, "active": NSApp.isActive, "shown": "\(self.shown)"]
+                    } }
+                }
+                if cmd == "wake" {  // is the wait for the name alive? Numbers only, never words
+                    return DispatchQueue.main.sync { MainActor.assumeIsolated {
+                        let w = self.voice.waiting
+                        return ["status": "ok", "on": self.config.wake, "running": w.running, "blocks": w.blocks, "level": w.level, "room": w.room]
+                    } }
                 }
                 let reply = cmd == "next_request" ? pilot.poll() : work.sync { pilot.command(msg) }
                 // what the menu's cost line is built from: the size of everything handed to Claude
@@ -87,14 +130,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        NSApp.mainMenu = mainMenu()
 
         voice.onLevel = { [unowned self] level in self.hud.level(level) }
         // A test copy (GLIDE_HOME) stays deaf to the talk key: with the real Glide also running, both would act on the same words.
-        if ProcessInfo.processInfo.environment["GLIDE_HOME"] == nil { armTalkKey() }
+        if !testCopy { armTalkKey() }
         Task {
             do {
                 try await voice.prepare()  // the very first launch compiles the speech models, about 20 seconds, once
                 voiceReady = true
+                wait()
             } catch {
                 log.write(["do": "voice", "status": "error", "detail": "\(error)"])
             }
@@ -107,12 +152,255 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         source.resume()
         pressure = source
+
+        let me = ProcessInfo.processInfo.processIdentifier
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != me { lastApp = front }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [unowned self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { if let app, app.processIdentifier != me { self.lastApp = app } }
+        }
+        // A change of input stops the microphone, and the wait for the name with it. A Bluetooth headset does this to itself
+        // a moment after its microphone opens (it switches to its call mode), so start again only once it has settled.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [unowned self] _ in
+            MainActor.assumeIsolated {
+                self.settling += 1
+                let tag = self.settling
+                self.log.write(["do": "wake", "status": "microphone changed"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { if tag == self.settling { self.wait() } } }
+            }
+        }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [unowned self] _ in
+            MainActor.assumeIsolated { if self.window?.isVisible == true { self.refresh() } }
+        }
+        if !testCopy { openWindow() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openWindow()  // a click on the Dock icon
+        return false
+    }
+
+    // MARK: window
+
+    @objc func openGlide() { openWindow() }
+
+    /// Opens Glide's window. With `png` it is drawn into that file without being shown, so a check can look at it.
+    @discardableResult
+    func openWindow(png: String? = nil) -> Bool {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "Glide"
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            w.isReleasedWhenClosed = false
+            w.appearance = NSAppearance(named: .darkAqua)
+            let glass = NSVisualEffectView()  // the same dark glass as the overlay's pill
+            glass.material = .hudWindow
+            glass.blendingMode = .behindWindow
+            glass.state = .active
+            let host = NSHostingView(rootView: MainView(app: self))
+            host.frame = glass.bounds
+            host.autoresizingMask = [.width, .height]
+            glass.addSubview(host)
+            w.contentView = glass
+            w.center()
+            w.setFrameAutosaveName("Glide")
+            window = w
+        }
+        status.hasKey = pilot.apiKey() != nil
+        refresh()
+        guard let png else {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return true
+        }
+        guard let view = window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.layoutSubtreeIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))) != nil
+    }
+
+    func refresh() {
+        var s = status
+        s.claude = pilot.claudeConnected
+        s.accessibility = AXIsProcessTrusted()
+        s.microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        s.memory = "\(freeGB()) of \(ProcessInfo.processInfo.physicalMemory >> 30) GB"
+        s.today = today(hasKey: s.hasKey)
+        status = s
+        // the window is as tall as what it shows: a third line under Today (what the API key spent) adds a row
+        let height = 640 + 37 * CGFloat(max(0, s.today.count - 2))
+        if let w = window, w.contentLayoutRect.height != height, w.contentView?.frame.height != height { w.setContentSize(NSSize(width: 920, height: height)) }
+        let brain = pilot.brain
+        DispatchQueue.global().async {  // asks LM Studio, which takes half a second when it is not running
+            let models = brain.models()
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self.status.models != models { self.status.models = models } } }
+        }
+    }
+
+    /// The one line at the top of the window: what Glide is doing, or what it needs before it can do anything.
+    var headline: String {
+        switch shown {
+        case .listening: return "Listening"
+        case .thinkingLocal: return "Thinking on this Mac"
+        case .thinkingClaude: return "Asking Claude"
+        case .acting: return "Working"
+        case .waiting: return "Waiting for you"
+        default: break
+        }
+        if !status.accessibility { return "Turn on Accessibility so Glide can click and type" }
+        if status.models.isEmpty, config.brain != "claude" { return "Open LM Studio and load a model" }
+        return "Tap \(HoldKey.label(config.talkKey)) to type, hold it to speak" + (config.wake ? ", or say \"\(config.wakeName)\"" : "")
+    }
+
+    /// A two-way link from a control in the window to one setting, saved as it changes.
+    func bind<T>(_ key: WritableKeyPath<Config, T>) -> Binding<T> {
+        Binding(get: { self.config[keyPath: key] }, set: {
+            self.config[keyPath: key] = $0
+            self.save()
+        })
+    }
+
+    /// The menus every Mac app has. Paste, Close and Quit come from here.
+    func mainMenu() -> NSMenu {
+        let bar = NSMenu()
+        func add(_ title: String, _ items: [(String, Selector?, String)]) {
+            let m = NSMenu(title: title)
+            for (name, action, key) in items {
+                m.addItem(name.isEmpty ? .separator() : NSMenuItem(title: name, action: action, keyEquivalent: key))
+            }
+            let top = NSMenuItem()
+            top.submenu = m
+            bar.addItem(top)
+        }
+        add("Glide", [("Open Glide", #selector(openGlide), "0"), ("", nil, ""), ("Hide Glide", #selector(NSApplication.hide(_:)), "h"),
+                      ("Quit Glide", #selector(NSApplication.terminate(_:)), "q")])
+        add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("", nil, ""), ("Cut", #selector(NSText.cut(_:)), "x"),
+                     ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
+        add("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
+        return bar
+    }
+
+    // MARK: requests
+
+    /// One request, however it arrived: spoken on the talk key, spoken after the name, or typed in the window.
+    func ask(_ text: String) {
+        armedUntil = .distantPast
+        // Asked with Glide's own window in front: the request is about the app behind it, so that app comes back first.
+        let back = NSApp.isActive
+        if back {  // the window steps aside and the app behind it comes forward. Never NSApp.hide: that hides the overlay too.
+            window?.orderOut(nil)
+            if !(lastApp.map { !$0.isTerminated && $0.activate() } ?? false) { NSApp.deactivate() }
+        }
+        show(.thinkingLocal, text)
+        let pilot = pilot!
+        work.asyncAfter(deadline: .now() + (back ? 0.4 : 0)) {
+            let reply = pilot.handle(text)
+            guard reply["status"] as? String == "ask_user", let question = reply["say"] as? String else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self.config.wake { self.arm(question, for: 20) } } }
+        }
+    }
+
+    lazy var bar: TypeBar = {
+        let bar = TypeBar()
+        bar.onSend = { [unowned self] text in
+            self.log.write(["do": "heard", "by": "typing", "chars": text.count])
+            self.ask(text)
+        }
+        return bar
+    }()
+
+    /// The type bar comes up over whatever app is in front; the same key or menu item closes it again.
+    @objc func openBar() {
+        if bar.isVisible { return bar.orderOut(nil) }
+        bar.open(hint: "Ask \(config.wakeName), or say what to do")
+    }
+
+    func typed() {
+        let text = typing.trimmingCharacters(in: .whitespacesAndNewlines)
+        typing = ""
+        if text.isEmpty { return }
+        log.write(["do": "heard", "by": "typing", "chars": text.count])
+        ask(text)
+    }
+
+    // MARK: waiting for the name
+
+    /// Opens the microphone to wait for the name, or closes it when that is switched off. Safe to call at any time.
+    func wait() {
+        guard !listening else { return }  // the talk key has the microphone; its release calls this again
+        guard config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
+        do {
+            try voice.startWaiting { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
+            log.write(["do": "wake", "status": "waiting"])
+        } catch {
+            log.write(["do": "wake", "status": "no microphone: \(error)"])
+        }
+    }
+
+    func setWake(_ on: Bool) {
+        config.wake = on
+        save()
+        log.write(["do": "wake", "on": on])
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if on, mic == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { MainActor.assumeIsolated { self.wait() } } }
+        } else if on, mic != .authorized {
+            flash("The microphone is off for Glide. Turn it on in System Settings, Privacy & Security, Microphone.")
+        }
+        wait()
+    }
+
+    @objc func toggleWake() { setWake(!config.wake) }
+
+    func setTalkKey(_ name: String) {
+        config.talkKey = name
+        save()
+        if !testCopy { armTalkKey() }
+    }
+
+    /// Something was just said near the microphone. It is turned into text on this Mac, and dropped unless it starts with the name.
+    func heard(_ clip: [Float], _ rate: Double) {
+        let armed = Date() < armedUntil
+        guard config.wake, armed || shown == .idle else { return }  // busy with a task, a question or a message
+        Task {
+            let text = ((try? await voice.transcribe(clip, rate: rate)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let request = text.isEmpty ? nil : armed ? text : Wake.command(in: text, name: config.wakeName)
+            // While the window is open the person is setting this up: show what was heard, so a name the speech model spells
+            // another way can be seen and fixed, and count it in the log (its length, never its words).
+            if window?.isVisible == true {
+                overheard = text
+                log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": request != nil])
+            }
+            guard let request else { return }
+            log.write(["do": "heard", "by": "name", "chars": request.count])
+            if request.isEmpty { return arm("Yes?", for: 8) }
+            if recorder.isRecording { return learned(request) }
+            ask(request)
+        }
+    }
+
+    /// Shows that the next thing said is taken as the request, with no name needed.
+    func arm(_ line: String, for seconds: Double) {
+        armedUntil = Date() + seconds
+        changes += 1
+        hud.steps([], done: 0)
+        hud.text(line)
+        set(.listening)
+        hide(after: seconds)
     }
 
     // MARK: overlay
 
     func set(_ state: HUDState) {
         shown = state == .stopped ? .idle : state
+        // A hidden app shows none of its windows, the overlay included, and Hide Others in any app hides Glide.
+        // So the overlay brings the app back, without its window and without taking the keyboard.
+        if state != .idle, NSApp.isHidden {
+            window?.orderOut(nil)
+            NSApp.unhideWithoutActivation()
+        }
         hud.set(state)
     }
 
@@ -125,7 +413,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func show(_ state: Pilot.State, _ text: String) {
         changes += 1
-        if !text.isEmpty { hud.text(text) }
+        if !text.isEmpty {
+            hud.text(text)
+            last = text
+        }
         switch state {
         case .thinkingLocal:
             hud.steps([], done: 0)
@@ -141,7 +432,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .idle:
             if text.isEmpty { return set(.idle) }
             if shown == .idle { set(.acting) }
-            hide(after: 2.5)  // long enough to read the last line
+            hide(after: hud.readTime)  // long enough to read the last line, or a whole written answer
         }
     }
 
@@ -149,8 +440,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         changes += 1
         hud.steps([], done: 0)
         hud.text(text)
+        last = text
         if shown == .idle { set(.waiting) }
-        hide(after: 2.5)
+        hide(after: hud.readTime)
     }
 
     func speak(_ text: String) {
@@ -180,7 +472,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The talk key only hears key presses once Accessibility is on, and a listener made before that stays deaf.
     /// So while it is off, look again every two seconds and make a fresh listener the moment it is turned on.
     func armTalkKey() {
-        holdKey = HoldKey(onDown: { [unowned self] in self.talkDown() }, onUp: { [unowned self] in self.talkUp() })
+        holdKey = HoldKey(key: config.talkKey, onDown: { [unowned self] in self.talkDown() }, onUp: { [unowned self] in self.talkUp() },
+                          onTap: { [unowned self] in self.openBar() })
         if AXIsProcessTrusted() { return }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [unowned self] timer in
             guard AXIsProcessTrusted() else { return }
@@ -216,18 +509,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             let text = ((try? await voice.stopListening()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let heard = voice.heard
+            wait()  // the talk key had the microphone; go back to waiting for the name
             log.write(["do": "heard", "seconds": (heard.seconds * 10).rounded() / 10, "peak": (Double(heard.peak) * 1000).rounded() / 1000, "chars": text.count])
             if text.isEmpty {
                 set(.idle)
                 // peak under 0.01 is a microphone that sent silence, not speech that was misheard
                 return flash(heard.peak < 0.01 ? "The microphone sent no sound. Check System Settings, Sound, Input."
-                    : heard.seconds < 1 ? "That was too short. Keep Right Option held while you speak."
-                    : "I did not catch that. Hold Right Option, speak, then let go.")
+                    : heard.seconds < 1 ? "That was too short. Keep \(HoldKey.label(config.talkKey)) held while you speak."
+                    : "I did not catch that. Hold \(HoldKey.label(config.talkKey)), speak, then let go.")
             }
             if recorder.isRecording { return learned(text) }
-            show(.thinkingLocal, text)
-            let pilot = pilot!
-            work.async { _ = pilot.handle(text) }
+            ask(text)
         }
     }
 
@@ -242,7 +534,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recorder.start()
         changes += 1
         hud.steps([], done: 0)
-        hud.text("Watching. Do the task, then hold Right Option and say its name.")
+        hud.text("Watching. Do the task, then hold \(HoldKey.label(config.talkKey)) and say its name.")
         set(.waiting)
     }
 
@@ -265,7 +557,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(i)
             return i
         }
-        add("Hold Right Option and speak")
+        add("Type a request", #selector(openBar))
+        add("Open Glide", #selector(openGlide))
+        add("Tap \(HoldKey.label(config.talkKey)) to type, hold it to speak")
+        add("Listen for \"\(config.wakeName)\"", #selector(toggleWake), checked: config.wake)
         menu.addItem(.separator())
 
         let brain = NSMenu()
@@ -305,14 +600,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(mic ? "Microphone: on" : "Microphone: off. Click to turn on", mic ? nil : #selector(allowMicrophone))
         let sight = CGPreflightScreenCaptureAccess()
         add(sight ? "Screen Recording: on" : "Screen Recording: off (only for finding things by sight)", sight ? nil : #selector(allowScreen))
-        let today = log.today()
-        let count = { (kind: String) in today.filter { $0["do"] as? String == kind }.count }
-        let sent = today.filter { $0["do"] as? String == "sent" }.reduce(0) { $0 + ($1["chars"] as? Int ?? 0) }
-        add("Today on this Mac, free: \(count("plan")) plans, \(count("recipe")) recipes replayed")
-        // about 4 characters to a token; Claude Code's own fixed overhead is not visible from here
-        let onKey = today.filter { $0["do"] as? String == "hand_off" && $0["to"] as? String == "api" }.count
-        add("Today with Claude Code: \(count("hand_off") - onKey) tasks, about \(sent / 4000)k tokens of screen text")
-        if hasKey || onKey > 0 { add(Claude.spent(today)) }
+        for line in today(hasKey: hasKey) { add(line) }
         add("Claude Code: \(pilot.claudeConnected ? "connected" : "not connected")")
         add("Memory free: \(freeGB()) of \(ProcessInfo.processInfo.physicalMemory >> 30) GB")
         menu.addItem(.separator())
@@ -323,6 +611,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Activity log", #selector(reveal), value: "log")
         menu.addItem(.separator())
         add("Quit Glide", #selector(quit))
+    }
+
+    /// Today's use in plain lines: what ran free on this Mac, what went to Claude Code, and what the API key spent.
+    func today(hasKey: Bool) -> [String] {
+        let today = log.today()
+        let count = { (kind: String) in today.filter { $0["do"] as? String == kind }.count }
+        let sent = today.filter { $0["do"] as? String == "sent" }.reduce(0) { $0 + ($1["chars"] as? Int ?? 0) }
+        // about 4 characters to a token; Claude Code's own fixed overhead is not visible from here
+        let onKey = today.filter { $0["do"] as? String == "hand_off" && $0["to"] as? String == "api" }.count
+        return ["Today on this Mac, free: \(count("plan")) plans, \(count("recipe")) recipes replayed",
+                "Today with Claude Code: \(count("hand_off") - onKey) tasks, about \(sent / 4000)k tokens"]
+            + (hasKey || onKey > 0 ? [Claude.spent(today)] : [])
     }
 
     /// Every line of the menu, built by the same code that runs when it is opened.
@@ -380,6 +680,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard remove || (answer == .alertFirstButtonReturn && !key.isEmpty) else { return }
         let ok = Claude.save(remove ? nil : key)
         log.write(["do": "api_key", "status": !ok ? "error" : remove ? "removed" : "saved"])
+        status.hasKey = pilot.apiKey() != nil
         flash(!ok ? "The Keychain did not take that. The key is unchanged." : remove ? "The API key is removed." : "The API key is saved in your Keychain.")
     }
 
@@ -392,8 +693,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ("Stop when I use the mouse or keyboard", "Glide will now keep going while you use the mouse or keyboard.", \.stopOnTouch),
     ]
 
-    @objc func toggleSafety(_ sender: NSMenuItem) {
-        let s = App.switches[sender.tag]
+    @objc func toggleSafety(_ sender: NSMenuItem) { flipSafety(sender.tag) }
+
+    func flipSafety(_ index: Int) {
+        let s = App.switches[index]
         config[keyPath: s.key].toggle()
         save()
         log.write(["do": "safety", "switch": s.title, "on": config[keyPath: s.key]])
@@ -443,9 +746,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func allowScreen() { CGRequestScreenCaptureAccess() }
 
-    @objc func reveal(_ sender: NSMenuItem) {
-        NSWorkspace.shared.activateFileViewerSelecting([support.appendingPathComponent(sender.representedObject as? String ?? "")])
-    }
+    @objc func reveal(_ sender: NSMenuItem) { showFile(sender.representedObject as? String ?? "") }
+
+    func showFile(_ name: String) { NSWorkspace.shared.activateFileViewerSelecting([support.appendingPathComponent(name)]) }
 
     @objc func quit() { NSApp.terminate(nil) }
 
@@ -464,11 +767,5 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 /// A menu-bar app has no Edit menu, which is where Command-V comes from. Without this, a key could not be pasted in.
 final class KeyField: NSSecureTextField {
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-        let action: Selector? = !command ? nil : event.charactersIgnoringModifiers == "v" ? #selector(NSText.paste(_:))
-            : event.charactersIgnoringModifiers == "a" ? #selector(NSText.selectAll(_:)) : nil
-        if let action, let editor = currentEditor() { return editor.tryToPerform(action, with: self) }
-        return super.performKeyEquivalent(with: event)
-    }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { editKey(event, in: self) || super.performKeyEquivalent(with: event) }
 }
