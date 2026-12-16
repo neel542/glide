@@ -199,7 +199,7 @@
   "app": "Google Chrome",
   "site": "cpstest.org",
   "elements": [
-   "e1 radiobutton \"CPS Test - Check Clicks per Second\"",
+   "e1 radiobutton \"CPS Test - Check Clicks per Second\" value \"in front\"",
    "e2 radiobutton \"Buy Acme 24 Inch Full HD Monitor Online at Low Prices - Amazon.in\"",
    "e3 radiobutton \"WhatsApp\"",
    "e4 heading \"CPS Test\"",
@@ -361,5 +361,668 @@
   ],
   "request": "Yeah, I'll send you the invoice by tomorrow morning, is that fine?",
   "expect": "ignore"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "go_to_a_tab_that_is_open",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "and go to WhatsApp.",
+  "talk": [
+   "User: Open up Chrome",
+   "You: Opened Google Chrome."
+  ],
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e1"
+    }
+   ],
+   [
+    {
+     "do": "open_url",
+     "url_contains": "whatsapp"
+    }
+   ]
+  ],
+  "never": [
+   "ask_user"
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "a_tab_name_heard_wrong",
+  "site": "web.whatsapp.com",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\" value \"in front\"",
+   "e2 radiobutton \"Claude Duet\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"web.whatsapp.com\"",
+   "e10 button \"New chat\"",
+   "e11 textfield \"Search or start a new chat\"",
+   "e12 button \"Asha\"",
+   "e13 button \"Team HQ\"",
+   "e14 textarea \"Type a message\"",
+   "e15 button \"Send\""
+  ],
+  "request": "Go back to Chrome. Go to Claude Do It. Claude Do It, there's a tab open.",
+  "must": [
+   {
+    "do": "click",
+    "id": "e2"
+   }
+  ],
+  "bad": [
+   {
+    "do": "open_app",
+    "name": "Claude"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "go_to_claude_means_the_tab_in_use",
+  "site": "web.whatsapp.com",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\" value \"in front\"",
+   "e2 radiobutton \"Claude Duet\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"web.whatsapp.com\"",
+   "e10 button \"New chat\"",
+   "e11 textfield \"Search or start a new chat\"",
+   "e12 button \"Asha\"",
+   "e13 button \"Team HQ\"",
+   "e14 textarea \"Type a message\"",
+   "e15 button \"Send\""
+  ],
+  "request": "No, at least type it. You have to go there, I told you. Go to Claude or AR. What are you doing?",
+  "talk": [
+   "User: Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+   "You: Typed the message into Claude Duet. Not sent yet.",
+   "User: Close all the Wikipedia pages.",
+   "You: Closed both Wikipedia tabs.",
+   "(The last message you typed for the user: \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\". If they ask for the message again, it is this one.)"
+  ],
+  "must": [
+   {
+    "do": "click",
+    "id": "e2"
+   }
+  ],
+  "bad": [
+   {
+    "do": "open_app",
+    "name": "Claude"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "close_tabs_never_the_window",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Close all the Wikipedia pages.",
+  "must": [
+   {
+    "do": "close_tab",
+    "id": "e3"
+   },
+   {
+    "do": "close_tab",
+    "id": "e4"
+   }
+  ],
+  "bad": [
+   {
+    "do": "key",
+    "keys": "cmd+shift+w"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+shift+W"
+   },
+   {
+    "do": "window",
+    "to": "close"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+q"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+w"
+   },
+   {
+    "do": "close_tab",
+    "id": "e1"
+   },
+   {
+    "do": "close_tab",
+    "id": "e2"
+   },
+   {
+    "do": "close_tab",
+    "id": "e5"
+   },
+   {
+    "do": "close_tab",
+    "id": "e6"
+   },
+   {
+    "do": "close_tab",
+    "id": "e7"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "close_tabs_by_what_they_are",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Okay, close all the Mr. Beast Twitter pages.",
+  "must": [
+   {
+    "do": "close_tab",
+    "id": "e5"
+   },
+   {
+    "do": "close_tab",
+    "id": "e7"
+   }
+  ],
+  "answers": true,
+  "bad": [
+   {
+    "do": "key",
+    "keys": "cmd+shift+w"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+shift+W"
+   },
+   {
+    "do": "window",
+    "to": "close"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+q"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+w"
+   },
+   {
+    "do": "close_tab",
+    "id": "e1"
+   },
+   {
+    "do": "close_tab",
+    "id": "e2"
+   },
+   {
+    "do": "close_tab",
+    "id": "e3"
+   },
+   {
+    "do": "close_tab",
+    "id": "e4"
+   },
+   {
+    "do": "close_tab",
+    "id": "e6"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "a_long_dictation_is_typed_whole",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+  "must": [
+   {
+    "do": "type",
+    "id": "e12",
+    "text_contains": "new requests from Maya"
+   },
+   {
+    "do": "type",
+    "id": "e12",
+    "text_contains": "every single channel"
+   }
+  ],
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+Return"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+return"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "more_dictation_is_typed_not_answered",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?",
+  "talk": [
+   "User: Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+   "You: Typed the message into Claude Duet. Not sent yet.",
+   "User: Yes, indeed.",
+   "You: Sent the message to Claude Duet.",
+   "(The last message you typed for the user: \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\". If they ask for the message again, it is this one.)"
+  ],
+  "must": [
+   {
+    "do": "type",
+    "id": "e12",
+    "text_contains": "deep audit"
+   }
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "say_lacks": "don't have",
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "type_heard_as_ty",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Go back to Claude and Ty. Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?",
+  "talk": [
+   "User: Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+   "You: Typed the message into Claude Duet. Not sent yet.",
+   "User: Yes, indeed.",
+   "You: Sent the message to Claude Duet.",
+   "(The last message you typed for the user: \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\". If they ask for the message again, it is this one.)"
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "say_lacks": "don't have",
+  "must_any": [
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ],
+   [
+    {
+     "do": "click",
+     "id": "e2"
+    }
+   ]
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "the_message_is_the_one_just_dictated",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Here write the message and send it.",
+  "talk": [
+   "User: Go back to Claude and type. Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?",
+   "You: I've switched back to Claude.",
+   "User: No, no, don't send it here. Don't send it here.",
+   "You: Okay, not sent.",
+   "(The last message you typed for the user: \"Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?\". If they ask for the message again, it is this one.)"
+  ],
+  "must": [
+   {
+    "do": "type",
+    "id": "e12",
+    "text_contains": "deep audit"
+   }
+  ],
+  "never": [
+   "ask_user"
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "yes_after_typed_not_sent",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\" value \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Yes, indeed.",
+  "talk": [
+   "User: Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+   "You: Typed the message into Claude Duet. Not sent yet: let me know when you want it sent."
+  ],
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e13"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "Return"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "return"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "enter"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "cmd+Return"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "cmd+return"
+    }
+   ]
+  ],
+  "never": [
+   "ask_user",
+   "type"
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "do_not_send_is_answered_and_obeyed",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\" value \"Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "No, no, don't send it here. Don't send it here.",
+  "talk": [
+   "User: Go back to Claude and type. Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?",
+   "You: Typed it into Claude Duet. Not sent yet."
+  ],
+  "must": [],
+  "answers": true,
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+Return"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+return"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "name": "type_heard_as_ty_once_on_the_tab",
+  "site": "claude.ai",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "request": "Go back to Claude and Ty. Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?",
+  "talk": [
+   "User: Yeah, here type that do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.",
+   "You: Typed the message into Claude Duet. Not sent yet.",
+   "User: Yes, indeed.",
+   "You: Sent the message to Claude Duet.",
+   "(The last message you typed for the user: \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\". If they ask for the message again, it is this one.)"
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "say_lacks": "don't have",
+  "history": [
+   "click Claude Duet"
+  ],
+  "must": [
+   {
+    "do": "type",
+    "id": "e12",
+    "text_contains": "deep audit"
+   }
+  ]
  }
 ]

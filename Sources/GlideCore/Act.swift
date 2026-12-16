@@ -11,6 +11,17 @@ public struct Ask {
     public let what: String  // Click "Send"
     public let why: String
     public let site: String?  // set when it is about opening a link, so "always allow" can remember the site
+    /// Where the step lands: the site in a browser, else the app.
+    public var place: String? = nil
+
+    /// What an "Always allow" answer covers: "send@web.whatsapp.com". Only the questions about sending, posting and deleting can be
+    /// answered that way. A code or a password in a message, a command about to run and a Mac protection are asked about every time.
+    public var always: String? {
+        guard let place, !place.isEmpty, ["send", "submit", "delete", "remove", "erase", "discard", "post", "publish"].contains(verb),
+              why.hasPrefix("This looks like it sends") || why.contains("send the message") || why.contains("sends the message") || why.contains("can delete")
+        else { return nil }
+        return "\(verb)@\(place.lowercased())"
+    }
 
     /// What a yes lets happen, in one word: the question is "Send it?" and its one button "Yes, send it".
     public var verb: String {
@@ -114,6 +125,7 @@ public final class Agent {
     private var fullScreenLeft: [AXUIElement] = []  // the browser windows that tiling took out of full screen
     private var spot: (id: String, at: CGPoint)?  // where the last click on a listed thing landed, until the screen is read again
     private var moved = false  // a step just opened an app or a link, so the screen that was read is no longer the one in front
+    private var switched = false  // a step just chose another tab, so the ids that were read belong to a page that is no longer showing
     private var movedSite: String?
     private var picture: Data?  // what a "look" step saw, for the next plan only
     /// True while the steps come from an AI app over the socket: it can open files, so it gets no screenshot of an app the settings keep on this Mac.
@@ -142,6 +154,8 @@ public final class Agent {
     public var reading = false
     /// The request in hand speaks of tabs, so the browser's tabs are listed beside the page.
     public var tabs = true
+    /// What Glide last answered, so a bare "yes" to its own "typed, not sent yet" is the order to send.
+    public var before = ""
     /// Clicks on listed things that follow one another in a plan go as real clicks with no wait in between (`rushing`: another follows).
     /// Measured on a counting window: a press through accessibility plays the button's own animation, a tenth of a second each.
     private var chained = false, rushing = false
@@ -176,8 +190,12 @@ public final class Agent {
         since = CFAbsoluteTimeGetCurrent()
         var results: [[String: Any]] = []
         var status = "done"
+        switched = false
         let listed = { (a: [String: Any]) in a["do"] as? String == "click" && a["id"] != nil }
         for (i, a) in actions.enumerated() {
+            // "go to the chat tab and type this there": the box to type in is on a page nobody has read yet. The plan ends here, as far as
+            // it got, and the planner goes on from the new page. (A hidden tab's box would take the text and show nothing.)
+            if switched, a["id"] != nil, a["do"] as? String != "close_tab" { return ["status": "done", "results": results, "partial": true] }
             rushing = listed(a) && i + 1 < actions.count && listed(actions[i + 1])
             chained = listed(a) && (rushing || (i > 0 && listed(actions[i - 1])))
             var r: [String: Any] = ["do": a["do"] as? String ?? "?", "app": screen.appName]
@@ -231,7 +249,7 @@ public final class Agent {
             if config.askBeforeCommit, v == .allow, app == "System Settings" { v = Guard.protection(label: label) }
             // one yes cannot stand for many sends, deletes or payments
             if a["do"] as? String == "burst", v != .allow { return .deny("\"\(label)\" sends, deletes or pays, so it is not clicked many times over. Ask for it once.") }
-        case "window":
+        case "window", "close_tab":
             v = .allow  // moving a window changes nothing inside it; an app set to view-only is still left alone, by the check below
         case "type", "paste":
             let text = a["text"] as? String ?? "", role = element?.role ?? ""
@@ -291,11 +309,41 @@ public final class Agent {
     }
 
     /// The request is only the order to do this ("send it", "okay, delete that now"), so asking "Send it?" would ask for what was just said.
-    static func orders(_ request: String, _ verb: String) -> Bool {
-        guard ["send", "post", "delete", "submit", "run"].contains(verb) else { return false }
+    static func orders(_ request: String, _ verb: String, after before: String = "") -> Bool {
+        let stems = ["send": "sen[dt]", "post": "post", "delete": "delet", "submit": "submit", "run": "run"]
+        guard let stem = stems[verb] else { return false }
         let t = request.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        // a bare "yes" right after Glide's own "typed, not sent yet: say when" is that order too, and is not asked about again
+        if Pilot.answer(request) == true, t.split(separator: " ").count <= 4,
+           before.range(of: "\\b\(stem)", options: [.regularExpression, .caseInsensitive]) != nil { return true }
         let line = "((ok|okay|yes|yeah|now|please|just|go ahead and) )*\(verb)( (it|this|that|the (message|email|mail|reply|post|form|command)))?( (now|please|already))*"
         return t.range(of: "^\(line)$", options: .regularExpression) != nil
+    }
+
+    /// A planner sometimes closes a tab the long way round: it clicks the tab, then presses cmd+w. Written as the one step that closes
+    /// that very tab, nothing depends on the click having landed first, and no other tab comes to the front on the way.
+    public static func tidy(_ actions: [[String: Any]], isTab: (String) -> Bool) -> [[String: Any]] {
+        var out: [[String: Any]] = [], i = 0
+        let w = Keys.parse("cmd+w")
+        while i < actions.count {
+            let a = actions[i]
+            if a["do"] as? String == "click", let id = a["id"] as? String, isTab(id), i + 1 < actions.count, actions[i + 1]["do"] as? String == "key",
+               let k = Keys.parse(actions[i + 1]["keys"] as? String ?? ""), let w, k.code == w.code, k.flags == w.flags {
+                out.append(["do": "close_tab", "id": id])
+                i += 2
+            } else {
+                out.append(a)
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// A question the person has answered already: the request is itself the order ("Send it."), or they said "Always allow"
+    /// for this kind of step in this place.
+    static func answered(_ why: String, what: String, place: String?, request: String, before: String, config: Config) -> Bool {
+        let ask = Ask(what: what, why: why, site: nil, place: place)
+        return orders(request, ask.verb, after: before) || ask.always.map(config.alwaysAllow.contains) ?? false
     }
 
     /// `unknown` marks a click found by sight with nothing readable under it.
@@ -303,7 +351,8 @@ public final class Agent {
                       focusedRole: String? = nil, app: String?, host: String?, unknown: Bool = false) throws -> Verdict {
         var v = Agent.judge(a, element: element, focusedRole: focusedRole, app: app, host: host, config: config, request: said)
         // "Send it." is the yes: a request that is nothing but the order for this very step is not asked about a second time
-        if case .confirm(let why) = v, Agent.orders(said, Ask(what: what, why: why, site: nil).verb) { v = .allow }
+        let place = host ?? app
+        if case .confirm(let why) = v, Agent.answered(why, what: what, place: place, request: said, before: before, config: config) { v = .allow }
         if unknown, v == .allow, config.askBeforeCommit { v = .confirm("Glide found this by sight and cannot tell what the click will do.") }
         // With the question to the person off, a link nobody named is still not opened blind. A refusal is told to the planner as a step
         // that failed, so it reaches the goal another way (a search, the site's own menu) instead of stopping.
@@ -316,13 +365,13 @@ public final class Agent {
         case .allow: break
         case .deny(let why): throw Stop(status: "denied", detail: why)
         case .confirm(let why):
-            try ask(what, why, site: a["do"] as? String == "open_url" ? URL(string: a["url"] as? String ?? "")?.host?.lowercased() : nil)
+            try ask(what, why, site: a["do"] as? String == "open_url" ? URL(string: a["url"] as? String ?? "")?.host?.lowercased() : nil, place: place)
         }
         return v
     }
 
-    private func ask(_ what: String, _ why: String, site: String? = nil) throws {
-        let yes = confirm(Ask(what: what, why: why, site: site))
+    private func ask(_ what: String, _ why: String, site: String? = nil, place: String? = nil) throws {
+        let yes = confirm(Ask(what: what, why: why, site: site, place: place))
         since = CFAbsoluteTimeGetCurrent()  // answering the prompt is not an interruption
         if !yes {  // said as what did not happen, so it reads as an answer and not as the question again
             let not = ["send": "Not sent. It stays as typed: say \"send it\" when you want it sent.", "delete": "Not deleted.", "remove": "Not removed.",
@@ -561,8 +610,26 @@ public final class Agent {
     // shortcut: found by the tab's title, since a background tab's address cannot be read; a tab whose title does not carry the site's name is not found and the link opens as usual
     static func openTab(for url: URL) -> (tab: AXUIElement, window: AXUIElement, app: NSRunningApplication)? {
         guard let host = url.host, let browser = NSWorkspace.shared.urlForApplication(toOpen: url), let id = Bundle(url: browser)?.bundleIdentifier,
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
-        let site = siteName(host)
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first,
+              let found = openTab(named: siteName(host), in: app) else { return nil }
+        return (found.tab, found.window, app)
+    }
+
+    /// "Go to WhatsApp", said in the browser with WhatsApp open in one of its tabs: that tab comes to the front, with no model asked
+    /// and no second copy of the site. Returns the tab's title, or nil when the app in front is not the browser or no tab carries the name.
+    public func goToTab(_ name: String) -> String? {
+        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
+              let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
+              front.bundleURL?.standardizedFileURL == browser.standardizedFileURL,
+              !["look", "blocked"].contains(config.level(app: front.localizedName ?? "", host: nil)),
+              let found = Agent.openTab(named: name.lowercased(), in: front) else { return nil }
+        AXUIElementPerformAction(found.window, kAXRaiseAction as CFString)
+        AXUIElementPerformAction(found.tab, kAXPressAction as CFString)
+        moved = true
+        return found.title
+    }
+
+    static func openTab(named site: String, in app: NSRunningApplication) -> (tab: AXUIElement, window: AXUIElement, title: String)? {
         for window in windows(of: app.processIdentifier) {
             var queue = [(window, 0)], looked = 0
             while !queue.isEmpty, looked < 600 {
@@ -572,7 +639,7 @@ public final class Agent {
                 if role == "AXWebArea" { continue }  // the page itself is not searched, only the browser's own frame
                 if role == kAXRadioButtonRole || role == "AXTab" {
                     let title = axCopy(e, kAXTitleAttribute) as? String ?? axCopy(e, kAXDescriptionAttribute) as? String ?? ""
-                    if tab(title, names: site) { return (e, window, app) }
+                    if tab(title, names: site) { return (e, window, title) }
                 } else if depth < 7 {
                     queue += ((axCopy(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { ($0, depth + 1) }
                 }
@@ -676,6 +743,7 @@ public final class Agent {
             let centre = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? (spot?.id == id ? spot?.at : nil)
             if let centre { spot = (id, centre) }
             onTarget?(frame, el.label, "click")
+            if el.role == "radiobutton", !el.inWeb { switched = true }
             let w = Watch(screen.pid)
             let t0 = CFAbsoluteTimeGetCurrent()
             var r: [String: Any] = ["label": el.label, "role": el.role, "tier": "ax"]
@@ -801,6 +869,12 @@ public final class Agent {
             guard let keys = a["keys"] as? String, let (code, flags) = Keys.parse(keys) else {
                 throw Fail("unknown keys \(a["keys"] ?? "nil")")
             }
+            // In a browser cmd+shift+w closes the whole window. A planner reached for it to close two tabs (16 Dec 2026) and every tab went.
+            // It is told so and plans again; asked for the window itself, it goes through.
+            if screen.host != nil, let all = Keys.parse("cmd+shift+w"), code == all.code, flags == all.flags,
+               said.range(of: #"\bwindows?\b"#, options: [.regularExpression, .caseInsensitive]) == nil {
+                throw Fail("cmd+shift+w closes the whole window with every tab in it, and the user did not ask for the window. Close tabs with close_tab and each tab's id")
+            }
             let app = try target()
             let pid = app.processIdentifier
             let focused = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute))
@@ -880,6 +954,23 @@ public final class Agent {
             board.clearContents()
             if let kept { board.setString(kept, forType: .string) }
             return r.merging(["text": verdict == .allow ? text : "[withheld]"]) { $1 }
+
+        case "close_tab":  // one tab of the browser, by its own close button: no other tab comes forward and the window stays
+            try needTrust()
+            let el = try element(a)
+            guard el.role == "radiobutton", !el.inWeb else { throw Fail("\(a["id"] ?? "that") is not a browser tab: the tabs are the radiobutton lines of the browser's own bar") }
+            let app = try target()
+            _ = try gate(a, "Close the tab \(el.label)", app: app.localizedName ?? "", host: nil)
+            let w = Watch(app.processIdentifier)
+            let own = ((axCopy(el.ax, kAXChildrenAttribute) as? [AXUIElement]) ?? []).first { axCopy($0, kAXRoleAttribute) as? String == kAXButtonRole }
+            if let own {
+                AXUIElementPerformAction(own, kAXPressAction as CFString)
+            } else if let w4 = Keys.parse("cmd+w") {  // a browser whose tabs carry no close button: the tab is chosen, then closed with the key
+                AXUIElementPerformAction(el.ax, kAXPressAction as CFString)
+                usleep(150_000)
+                chord(w4.code, w4.flags, pid: app.processIdentifier)
+            }
+            return w.settle().merging(["label": el.label, "role": "tab", "tier": "ax"]) { $1 }
 
         case "window":
             try needTrust()

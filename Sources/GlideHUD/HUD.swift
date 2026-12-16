@@ -36,6 +36,7 @@ public enum PillButton { case stop, mic, muted }
     public var button: PillButton? {
         didSet {
             guard button != oldValue else { return }
+            stage.keyRoom = button == .muted ? 34 : 26
             stage.stoppable = button != nil
             placeStop()
         }
@@ -124,11 +125,16 @@ public enum PillButton { case stop, mic, muted }
     }
 
     /// Renders the HUD for a state offscreen (no window shown), for visual review.
-    public static func preview(_ state: HUDState, text: String, steps: [String], done: Int, size: CGSize) -> NSImage {
+    public static func preview(_ state: HUDState, text: String, steps: [String], done: Int, size: CGSize, button: PillButton? = nil, factor: CGFloat = 1) -> NSImage {
         // shortcut: no window means no behind-window blur, so the pill gets a near-opaque fill standing in for blur plus tint.
         let s = Stage(pillFill: NSColor(srgbRed: 0.07, green: 0.08, blue: 0.10, alpha: 0.9).cgColor)
         let scale: CGFloat = 2
+        var pill = CGRect.zero
+        s.onPill = { frame, _ in pill = frame }
         s.resize(size, scale: scale)
+        s.setSize(factor)
+        s.keyRoom = button == .muted ? 34 : 26
+        s.stoppable = button != nil
         s.set(text: text, animated: false)
         s.set(steps: steps, done: done, animated: false)
         if state != .idle { s.apply(state, activate: true, reduce: true) }
@@ -139,6 +145,15 @@ public enum PillButton { case stop, mic, muted }
         if let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
             ctx.scaleBy(x: scale, y: scale)
             s.root.render(in: ctx)
+            if let button {  // the pill's button, where its own small window puts it
+                let key = PillKey(frame: HUD.keyFrame(pill: pill, size: factor, kind: button))
+                key.kind = button
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                ctx.translateBy(x: key.frame.minX, y: key.frame.minY)
+                key.draw(key.bounds)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         let image = NSImage(size: size)
         image.addRepresentation(rep)
@@ -202,10 +217,14 @@ public enum PillButton { case stop, mic, muted }
         guard let button, let panel, panel.isVisible, state != .idle, state != .stopped else { stopPanel?.orderOut(nil); return }
         let p = stopPanel ?? makeStop()
         (p.contentView as? PillKey)?.kind = button
-        let side = 22 * stage.size
-        p.setFrame(CGRect(x: panel.frame.minX + pillFrame.maxX - 11 * stage.size - side, y: panel.frame.minY + pillFrame.maxY - 22 * stage.size - side / 2,
-                          width: side, height: side), display: true)
+        p.setFrame(HUD.keyFrame(pill: pillFrame, size: stage.size, kind: button).offsetBy(dx: panel.frame.minX, dy: panel.frame.minY), display: true)
         p.orderFrontRegardless()
+    }
+
+    /// Where the button sits on the pill. Muted, it is the one thing to find and click, so it is drawn larger.
+    static func keyFrame(pill: CGRect, size: CGFloat, kind: PillButton) -> CGRect {
+        let side = (kind == .muted ? 30 : 22) * size
+        return CGRect(x: pill.maxX - 11 * size - side + (kind == .muted ? 4 * size : 0), y: pill.maxY - 22 * size - side / 2, width: side, height: side)
     }
 
     private func makeStop() -> NSPanel {

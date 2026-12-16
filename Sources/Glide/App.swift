@@ -129,7 +129,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     let png = msg["png"] as? String
                     if let pane = msg["pane"] as? String { DispatchQueue.main.sync { MainActor.assumeIsolated { self.pane = pane } } }
                     if let text = msg["hud"] as? String, let png {  // the overlay with this text instead, drawn the same way
-                        let tiff = DispatchQueue.main.sync { MainActor.assumeIsolated { HUD.preview(.acting, text: text, steps: [], done: 0, size: CGSize(width: 900, height: 260)).tiffRepresentation } }
+                        // "state": the resting pill of a session as well, with its button, at the size the settings give it
+                        let state = msg["state"] as? String
+                        let tiff = DispatchQueue.main.sync { MainActor.assumeIsolated {
+                            let factor = App.sizes.first { $0.key == self.config.overlaySize }?.factor ?? 1
+                            return HUD.preview(state == "muted" ? .muted : state == "listening" ? .listening : .acting, text: text, steps: [], done: 0, size: CGSize(width: 900, height: 260),
+                                               button: state == "muted" ? .muted : state == "listening" ? .mic : nil, factor: state == nil ? 1 : factor).tiffRepresentation
+                        } }
                         let ok = (try? tiff.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }?.write(to: URL(fileURLWithPath: png))) != nil
                         return ["status": ok ? "ok" : "error"]
                     }
@@ -144,6 +150,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                         self.bar.open(hint: "Ask \(self.config.wakeName), or say what to do")
                         self.bar.orderOut(nil)
                         guard let view = self.bar.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return ["status": "error"] }
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        return ["status": (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))) != nil ? "ok" : "error"]
+                    } }
+                }
+                if cmd == "question", let png = msg["png"] as? String {  // the question before a send, drawn into that file without being shown or asked
+                    return DispatchQueue.main.sync { MainActor.assumeIsolated {
+                        let p = AskPanel.make("Send it?", "Click \"Send\" in Google Chrome\nThis looks like it sends, deletes, pays or posts, and may not be undoable.", yes: "Yes, send it", alwaysFor: nil,
+                                              forever: msg["once"] != nil ? nil : "Always allow: Glide will send in web.whatsapp.com without asking again. Undo it in the menu, under Safety.")
+                        guard let view = p.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return ["status": "error"] }
                         view.cacheDisplay(in: view.bounds, to: rep)
                         return ["status": (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))) != nil ? "ok" : "error"]
                     } }
@@ -405,13 +420,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         if !inTurn || stop { turn += 1 }
         // A new request replaces the one in hand, and "stop" only ends it.
         // (an AI app driving Glide over the socket shows as acting or waiting with nothing of Glide's own running)
-        if !inTurn || stop, busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown) { pilot.cancel() }
+        let running = busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown)
+        if !inTurn || stop, running { pilot.cancel() }
         if stop {
             stopping = true  // the button goes at once, though the model may take a moment to come back
             syncStop()
             let pilot = pilot!
             work.async { pilot.forgetQuestion() }
-            return flash("Stopped.")
+            return flash(running ? "Stopped." : "Okay.")  // "wait" with nothing running is still answered
         }
         // Asked with Glide's own window in front: the request is about the app behind it, so that app comes back first.
         let back = NSApp.isActive
@@ -588,7 +604,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
             // "Okay.", "Mm-hmm.": nothing is asked, so no model is. Unless Glide is waiting for an answer, where one word can be it.
-            if session, named == nil, !armed, config.skipOthers, !AskPanel.isUp, Sentences.filler(left) {
+            // ("Right." between spoken arrow keys is the key)
+            if session, named == nil, !armed, config.skipOthers, !AskPanel.isUp, Sentences.filler(left), !(pilot.steering && left.lowercased().contains("right")) {
                 log.write(["do": "skipped", "chars": left.count, "by": "filler"])
                 return live("")
             }
@@ -605,7 +622,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         Task {
             guard let heard = try? await voice.hear(clip, rate: rate) else { return }
             let left = Sentences.text(heard.words, after: startedUntil)
-            voice.end(after: Pilot.needsNoThought(left) ? 0.45 : Sentences.finished(heard.text) ? 0.7 : 1.1, pause: tag)
+            // (16 Dec 2026: 0.45, 0.7 and 1.1 s cut the person off in the middle of a thought. A person thinking aloud pauses longer than that.)
+            voice.end(after: Pilot.needsNoThought(left) ? 0.5 : Sentences.finished(heard.text) ? 0.9 : 1.6, pause: tag)
         }
     }
 
@@ -654,8 +672,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
         // The question before a risky step takes a spoken answer as well as a click: "yes" or the step's own word, "no" or "don't".
         if AskPanel.isUp, let yes = Pilot.answer(request) {
-            log.write(["do": "answered", "by": "voice", "yes": yes])
-            AskPanel.spoken(yes)
+            let always = yes && Pilot.isAlways(request)
+            log.write(["do": "answered", "by": "voice", "yes": yes, "always": always])
+            AskPanel.spoken(yes, always: always)
             // "No, go back instead": the no is taken, and the whole thing said is the next request
             if yes || request.split(whereSeparator: { !$0.isLetter }).count <= 4 { return }
         }
@@ -719,6 +738,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func mute(_ on: Bool) {
         guard hearing else { return }
         muted = on
+        bar.orderOut(nil)  // the pill is where muted shows, and it only shows with the bar away
         wait()
         if !on { quietEnds() }  // the three quiet minutes start again
         changes += 1
@@ -754,6 +774,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             hud.question(asked)
             if shown == .idle { set(.waiting) }  // something must be on screen to show the reason on
             set(.stopped)
+            // in a session the pill comes back once the reason was read: the microphone is still open, and that is never unmarked
+            if hearing { hide(after: max(0.5, hud.readTime - 0.2)) }
         case .idle:
             if text.isEmpty { return rest() }
             hud.question(asked)  // the answer reads apart from what was asked
@@ -789,9 +811,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         hud.text("Waiting for your OK")
         speak("I need your OK.")
         let verb = ask.verb
+        let every = ask.always  // "send@web.whatsapp.com", for the questions that can be answered once and for all
         let r = AskPanel.ask(verb == "do" ? "Go ahead?" : verb.prefix(1).uppercased() + verb.dropFirst() + " it?", ask.what + (front.map { " in \($0)" } ?? "") + "\n" + ask.why,
-                             yes: "Yes, \(verb) it", alwaysFor: ask.site)
-        log.write(["do": "asked", "why": ask.why, "allowed": r.yes, "held_keyboard": r.key])  // the reason, not the words: those can be the secret itself
+                             yes: "Yes, \(verb) it", alwaysFor: ask.site,
+                             forever: every == nil ? nil : "Always allow: Glide will \(verb) in \(ask.place ?? "this app") without asking again. Undo it in the menu, under Safety.")
+        log.write(["do": "asked", "why": ask.why, "allowed": r.yes, "always": r.forever, "held_keyboard": r.key])  // the reason, not the words: those can be the secret itself
+        if r.forever, let every, !config.alwaysAllow.contains(every) {
+            config.alwaysAllow.append(every)
+            save()
+        }
         if r.yes, r.always, let site = ask.site, !config.trustedHosts.contains(site) {
             config.trustedHosts.append(site)
             save()
@@ -813,15 +841,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// until the shortcut is pressed again.
     @objc func call() {
         presses += 1
+        if hearing, muted {  // muted, the shortcut is how to talk again: it does not end the session
+            log.write(["do": "unmute", "by": "shortcut"])
+            return mute(false)
+        }
         if hearing { return hangUp("Stopped listening.") }
         if bar.isVisible { return bar.orderOut(nil) }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }  // the person just called Glide, so this is the moment to ask
         hearing = testCopy || (voiceReady && mic == .authorized)  // a test copy holds a session without a microphone
         if hearing { wait() }
-        if hearing, !testCopy, !voice.waiting.running { hearing = false }  // this Mac has no microphone to open
+        // a headset that was just switched to is still settling into its call mode, and the engine refuses its format until it has: one more try
+        if hearing, !testCopy, !voice.waiting.running {
+            usleep(700_000)
+            wait()
+        }
+        let failed = hearing && !testCopy && !voice.waiting.running
+        if failed { hearing = false }  // this Mac has no microphone to open
         log.write(["do": "listening", "on": hearing, "voice": voiceReady, "microphone": mic == .authorized])
-        bar.open(hint: hearing ? "Listening. Say it, or type it" : "Type what you want done")
+        bar.open(hint: hearing ? "Listening. Say it, or type it" : failed ? "The microphone did not start. Type it, or press \(Hotkey.short(config.shortcut)) again"
+            : "Type what you want done")
         guard hearing else { return }
         warm()
         quietEnds()  // no pill yet: the bar is up in its place and says the same
@@ -853,7 +892,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard hearing, !bar.isVisible else { return set(.idle) }
         hud.question("")
         hud.steps([], done: 0)
-        hud.text(muted ? "Muted" : "Listening")
+        hud.text(muted ? "Muted. Click the mic or press \(Hotkey.short(config.shortcut)) to talk" : "Listening")
         set(muted ? .muted : .listening)
     }
 
@@ -893,7 +932,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         }
         add("Type a request", #selector(openBar))
         add("Open Glide", #selector(openGlide))
-        add((hearing ? "Stop listening" : "Talk to Glide") + ": \(Hotkey.label(config.shortcut))", #selector(call))
+        if hearing { add(muted ? "Unmute the microphone" : "Mute the microphone", #selector(toggleMute)) }
+        add((hearing && !muted ? "Stop listening" : "Talk to Glide") + ": \(Hotkey.label(config.shortcut))", #selector(call))
         add("Listen for \"\(config.wakeName)\"", #selector(toggleWake), checked: config.wake)
         menu.addItem(.separator())
 
@@ -911,6 +951,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         add("Speak replies", #selector(toggleSpeak), checked: config.speak)
         let safety = NSMenu()
         for (i, s) in App.switches.enumerated() { add(s.title, #selector(toggleSafety), to: safety, checked: config[keyPath: s.key]).tag = i }
+        if !config.alwaysAllow.isEmpty {  // what was answered "Always allow": one click asks about each of them again
+            safety.addItem(.separator())
+            for key in config.alwaysAllow { add("Always allowed: \(key.replacingOccurrences(of: "@", with: " in "))", to: safety) }
+            add("Ask about these again", #selector(forgetAlways), to: safety)
+        }
         add("Safety").submenu = safety
         let connect = NSMenu()
         for (key, title) in [("claude", "Claude Code"), ("codex", "Codex"), ("other", "Other apps: copy the setting")] {
@@ -1011,6 +1056,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     ]
 
     @objc func toggleSafety(_ sender: NSMenuItem) { flipSafety(sender.tag) }
+
+    @objc func forgetAlways() {
+        config.alwaysAllow = []
+        save()
+        flash("Glide will ask before sending, posting and deleting again.")
+    }
+
+    @objc func toggleMute() {
+        log.write(["do": muted ? "unmute" : "mute", "by": "menu"])
+        mute(!muted)
+    }
 
     func flipSafety(_ index: Int) {
         let s = App.switches[index]

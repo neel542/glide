@@ -62,6 +62,8 @@ public struct Config: Codable {
         "google.com", "youtube.com", "wikipedia.org", "amazon.com", "amazon.in", "github.com", "apple.com", "linkedin.com",
         "x.com", "instagram.com", "facebook.com", "claude.ai", "chatgpt.com", "notion.so", "slack.com",
     ]
+    /// What the person answered "Always allow" to: "send@web.whatsapp.com" is sending on that site. It is not asked about there again.
+    public var alwaysAllow: [String] = []
     /// App name or site to a level. ask: confirm every action. look: read only. blocked: not even read.
     // System Settings and Seller Central had limits here until 16 Dec 2026, when Neel asked for fewer. What is left is where one wrong step
     // cannot be taken back: apps that run what is typed into them, password stores and banks.

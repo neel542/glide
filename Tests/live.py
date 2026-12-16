@@ -13,6 +13,21 @@ BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/Applications/G
 fails = 0
 
 
+def hands_off(part):
+    """With GLIDE_HANDS_OFF=<seconds> set, the run ends before a part begins if the real mouse moved more recently than that:
+    someone is back at the Mac, and nothing more is opened or typed over them. Glide's own clicks do not count as the mouse moving."""
+    need = float(os.environ.get("GLIDE_HANDS_OFF", 0))
+    if not need: return
+    import ctypes
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+    cg.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+    idle = cg.CGEventSourceSecondsSinceLastEventType(1, 5)  # the hardware's own state, mouse moved
+    if idle < need:
+        print(f"stop  before {part}: the mouse moved {idle:.0f} s ago, so someone is using this Mac ({fails} failed so far)")
+        sys.exit(3)
+
+
 def send(**msg):
     out = subprocess.run([BIN, "send", json.dumps(msg)], capture_output=True, text=True, timeout=120).stdout
     try:
@@ -52,6 +67,7 @@ if not check("Glide is running", status.get("status") == "ok", why(status)):
 if not check("Accessibility is on for Glide", status.get("trusted") is True):
     sys.exit("Turn on Accessibility for Glide in System Settings, Privacy & Security, then run this again.")
 
+hands_off("TextEdit")
 # 1. a native app: read, type, read back
 run({"do": "open_app", "name": "TextEdit"}, {"do": "key", "keys": "cmd+n"})
 time.sleep(1)
@@ -113,8 +129,30 @@ else:
     took = time.time() - t0
     check("a spoken no answers the question", r["status"] == "declined" and took < 12, f'{r["status"]} after {took:.1f} s')
     check("and says what did not happen", "Not deleted" in json.dumps(r), json.dumps(r)[:160])
+
+    # "Always allow", said once: the step goes through, and the same step in the same app is not asked about again
+    threading.Thread(target=lambda: (time.sleep(2), send(cmd="hear", text="Always allow.")), daemon=True).start()
+    t0 = time.time()
+    r = run({"do": "key", "keys": "cmd+delete"})
+    check("a spoken always allow is a yes", r["status"] == "done" and time.time() - t0 < 12, f'{r["status"]} after {time.time() - t0:.1f} s')
+    t0 = time.time()
+    r = run({"do": "key", "keys": "cmd+delete"})
+    check("and the same step is not asked about again", r["status"] == "done" and time.time() - t0 < 2, f'{r["status"]} after {time.time() - t0:.1f} s')
+    kept = json.load(open(os.path.join(os.environ["GLIDE_HOME"], "config.json"))).get("alwaysAllow", []) if os.environ.get("GLIDE_HOME") else []
+    check("it is kept in the settings, for this app only", kept == ["delete@textedit"], str(kept))
+
+    # muted, the pill says so with a red button, and the shortcut is how to talk again: it does not end the session
+    send(cmd="hear", text="Mute yourself.")
+    time.sleep(0.5)
+    h = send(cmd="hud")
+    check("mute yourself shows the muted pill and its button", h.get("mic") == "muted" and h.get("shown") == "muted", str(h))
+    r = send(cmd="call")
+    time.sleep(0.5)
+    h = send(cmd="hud")
+    check("the shortcut unmutes and the session goes on", r.get("hearing") is True and h.get("mic") == "on", f'{r} {h.get("mic")}')
     if send(cmd="status").get("hearing"): send(cmd="call")  # the session ends
 
+hands_off("the web page")
 # 3. a web page, where browsers only hand over their page when asked
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
 check("opens a web page", r["status"] == "done", why(r))
@@ -133,11 +171,39 @@ if check("finds the search box", box is not None):
     s = send(cmd="screen")
     check("the result page loaded", re.search("skydiving|parachuting", s.get("window", "") + s.get("elements", ""), re.I) is not None, s.get("window", ""))
 
+hands_off("the tabs")
+# 3b. the browser's tabs: each listed once, one closed by its own button with the window left standing, one gone to by name.
+# Only the two tabs opened here are touched.
+def tabs(screen):
+    return [l for l in screen.get("elements", "").splitlines() if re.match(r'e\d+ radiobutton "', l)]
+
+for page in ("Paragliding", "Parachute", "Wingsuit_flying"):  # a site Glide opens without a question; each lands in a tab of its own
+    run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/" + page})
+    time.sleep(3)
+s = send(cmd="screen", app="Google Chrome")
+before = tabs(s)
+check("lists the browser's tabs, the one in front marked", len(before) >= 3 and sum('value "in front"' in l for l in before) == 1,
+      f'{len(before)} tabs, {sum(chr(34) + "in front" + chr(34) in l for l in before)} in front')
+check("each tab is listed once", sum('"Parachute - Wikipedia"' in l for l in before) == 1, f'{sum("Parachute - Wikipedia" in l for l in before)} lines for one tab')
+r = send(cmd="ask", text="Go to the Parachute tab.")
+time.sleep(1)
+s = send(cmd="screen", app="Google Chrome")
+check("goes to a tab by its name", r.get("status") == "done" and any("Parachute - Wikipedia" in l and "in front" in l for l in tabs(s)), f'{r.get("say", "")} {why(r)}')
+mine = ("Paragliding - Wikipedia", "Wingsuit flying - Wikipedia", "Parachute - Wikipedia")
+for title in mine:  # two that are behind, then the one in front
+    tab = find(send(cmd="screen", app="Google Chrome"), "radiobutton", "^" + title + "$")
+    if tab:
+        run({"do": "close_tab", "id": tab})
+        time.sleep(0.8)
+after = tabs(send(cmd="screen", app="Google Chrome"))
+check("closes tabs one by one and leaves the window", len(after) == len(before) - 3 and not any(t in l for t in mine for l in after), f"{len(before)} tabs before, {len(after)} after")
+
 # 4. the whole chain: words in, local planner, actions out
 t0 = time.time()
 r = send(cmd="ask", text="Open the Calculator app")
 check("a spoken-style request works end to end", r.get("status") == "done", f'{time.time() - t0:.1f} s, {why(r)}')
 
+hands_off("the click by sight")
 # 5. clicking by sight, only if Screen Recording is on
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
 time.sleep(3)

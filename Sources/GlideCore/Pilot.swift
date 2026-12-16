@@ -32,6 +32,10 @@ public final class Pilot {
     private var via = ""  // what answered it: instant, a recipe, this Mac, Claude
     private var tokens = (0, 0)  // what Claude used on the API key for it
     private var talk: [(asked: String, said: String, at: Double)] = []  // the last few exchanges, so "close it" or "yes, that one" means something
+    private var typed: (text: String, at: Double)?  // the last message Glide typed for the person: "write it here too", "send the message"
+    private var arrow = 0.0  // when an arrow key was last pressed for a spoken "left" or "down"
+    /// Arrow keys are being said one after another (a game, a list), so a bare "right" is the key and not a word of agreement.
+    public var steering: Bool { CFAbsoluteTimeGetCurrent() - arrow < 15 }
     private let lock = NSLock()
     private var pending: [String: Any]?
     private var replaced: String?  // a task Claude Code was given and the person then replaced: its late steps are refused
@@ -108,7 +112,7 @@ public final class Pilot {
                                 "steps": trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed]
         if tokens != (0, 0), via == "Claude, on your key", let p = Claude.prices[config.claudeModel] { e["usd"] = (Double(tokens.0) * p.in + Double(tokens.1) * p.out) / 1_000_000 }
         history?.add(e)
-        talk = Array((talk + [(heard, text, now)]).suffix(4))
+        talk = Array((talk + [(heard, text, now)]).suffix(8))
         began = 0
     }
 
@@ -144,13 +148,19 @@ public final class Pilot {
     /// The last few exchanges of the past ten minutes, for the local planner.
     private func recent() -> [String] {
         let now = CFAbsoluteTimeGetCurrent()
-        return talk.filter { now - $0.at < 600 }.flatMap { ["User: \($0.asked)", "You: \($0.said)"] }
+        var lines = talk.filter { now - $0.at < 600 }.flatMap { ["User: \($0.asked)", "You: \($0.said)"] }
+        // what was dictated stays at hand: "write it here too", "send the message" and a second paragraph all lean on it
+        if let typed, now - typed.at < 600 {
+            lines.append("(The last message you typed for the user: \"\(typed.text.prefix(600))\". If they ask for the message again, it is this one.)")
+        }
+        return lines
     }
 
-    /// "stop", "cancel", "never mind": said while Glide works, it ends the task and asks for nothing new.
+    /// "stop", "cancel", "never mind", "wait": said while Glide works, it ends the task and asks for nothing new.
+    /// ("Wait." went to the planner on 16 Dec 2026, which did nothing and said nothing: it read as not being heard.)
     public static func isStop(_ request: String) -> Bool {
         let t = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        return t.wholeMatch(of: #/(please )?(stop|cancel|never ?mind|forget it|abort)( (that|this|it|the task|this task))?|get rid of this task/#) != nil
+        return t.wholeMatch(of: #/(please )?(no,? )*(stop|cancel|never ?mind|forget it|abort|wait|hold on|hang on|one (second|sec|moment|minute))( (that|this|it|the task|this task|a second|a sec|a moment|a minute))?|get rid of this task/#) != nil
     }
 
     /// Ends the task in hand before its next step. Safe from any thread.
@@ -170,6 +180,7 @@ public final class Pilot {
         case "open_app": return "open \(a["name"] as? String ?? "")"
         case "paste": return "paste \"\(a["text"] as? String ?? "")\""
         case "window": return "window: \((a["to"] as? String ?? "").replacingOccurrences(of: "_", with: " "))"
+        case "close_tab": return "close the tab \(label ?? a["id"] as? String ?? "")"
         case "note": return "note: \(a["text"] as? String ?? "")"
         case "look": return "look at the screen"
         case "point": return "point at \(label ?? a["text"] as? String ?? "")"
@@ -220,9 +231,16 @@ public final class Pilot {
         let words = text.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
         guard let first = words.first else { return nil }
         if ["no", "nope", "nah", "don't", "dont", "stop", "cancel", "wait", "never", "hold"].contains(first) || words.prefix(3).contains("not") { return false }
-        let strong: Set = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "do", "send", "post", "delete", "run", "submit", "confirm", "confirmed", "fine", "right", "correct"]
-        let soft: Set = ["ahead", "it", "that", "this", "now", "please", "and", "type", "open"]
+        let strong: Set = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "do", "send", "post", "delete", "run", "submit", "confirm", "confirmed", "fine", "right", "correct",
+                           "indeed", "definitely", "absolutely", "always", "allow"]
+        let soft: Set = ["ahead", "it", "that", "this", "now", "please", "and", "type", "open", "here", "for"]
         return words.count <= 6 && words.contains(where: strong.contains) && words.allSatisfy { strong.contains($0) || soft.contains($0) } ? true : nil
+    }
+
+    /// "Always", "always allow": the yes that also ends the question for this kind of step in this place.
+    public static func isAlways(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        return words.count <= 5 && words.contains("always") && answer(text) == true
     }
 
     /// "Mute yourself", "go on mute": said in a listening session, it closes the microphone until the button is clicked.
@@ -250,8 +268,8 @@ public final class Pilot {
         return nil
     }
 
-    /// Requests that need no model at all: "open Chrome", "go to github.com", "google air fryers". Nil for everything else.
-    static func instant(_ request: String, apps: [String]) -> [String: Any]? {
+    /// A request without the ways a spoken one begins and ends: "Okay, so I want you to just open up Chrome for me" is "open up Chrome".
+    static func bare(_ request: String) -> String {
         let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         var t = request.trimmingCharacters(in: edges)
         // the ways a spoken request begins, peeled off until none is left: "Okay, so I want you to just open up..."
@@ -266,6 +284,27 @@ public final class Pilot {
             }
         }
         for tail in [" please", " for me", " now"] where t.lowercased().hasSuffix(tail) { t = String(t.dropLast(tail.count)) }
+        return t
+    }
+
+    /// "Go back to Claude and Ty. Did you...": a speech model drops the end of "type" before a pause, and the order to type is lost
+    /// with it. Seen in Neel's session of 16 Dec 2026, where Glide then answered the dictated question itself.
+    // shortcut: the one word measured so far; add another command word here when a session shows it cut the same way
+    public static func mend(_ spoken: String) -> String {
+        spoken.replacing(#/(?i)\b(and|then|now|here|just|please|to) (?:ty|tie|typ)[.,:]? +(?=[A-Z"])/#) { "\($0.1) type: " }
+    }
+
+    /// "Go to WhatsApp", "switch back to the Claude tab": the name of the place, so the browser's own tabs are looked through first.
+    static func goTo(_ request: String) -> String? {
+        let t = bare(request).lowercased()
+        guard let m = t.wholeMatch(of: #/(?:(?:go|switch|come|get|move|jump)(?: back| over)?|take me(?: back)?|back) to (?:back to )?(?:the |my )?(.+?)(?: tab| page| site| website| window)?(?: again| in (?:google )?chrome| in (?:the |my )?browser| in safari)?/#)
+        else { return nil }
+        return m.1.split(separator: " ").count <= 4 ? String(m.1) : nil
+    }
+
+    /// Requests that need no model at all: "open Chrome", "go to github.com", "google air fryers". Nil for everything else.
+    static func instant(_ request: String, apps: [String], steering: Bool = false) -> [String: Any]? {
+        let t = bare(request)
         func search(_ base: String, _ key: String, _ query: Substring) -> [String: Any] {
             var c = URLComponents(string: base)!
             c.queryItems = [URLQueryItem(name: key, value: String(query))]
@@ -280,7 +319,10 @@ public final class Pilot {
         if l.wholeMatch(of: #/close (this|the) window/#) != nil { return ["do": "window", "to": "close"] }
         if let m = l.wholeMatch(of: #/scroll (down|up)/#) { return ["do": "key", "keys": m.1 == "down" ? "pagedown" : "pageup"] }
         // one key, said as a word: the way a game or a list is steered by voice ("Left. Down. Left. Up.")
-        if let m = l.wholeMatch(of: #/(?:(?:press|hit|go) )?(left|right|up|down)(?: arrow)?/#) { return ["do": "key", "keys": String(m.1)] }
+        // ("Right." on its own is agreement far more often than a key: it is the key only with "press" or "arrow", or between other arrows)
+        if let m = l.wholeMatch(of: #/(?:(press|hit|go) )?(left|right|up|down)( arrow)?/#), m.2 != "right" || m.1 != nil || m.3 != nil || steering {
+            return ["do": "key", "keys": String(m.2)]
+        }
         if let m = l.wholeMatch(of: #/(?:press|hit) (?:the )?(enter|return|escape|space|tab)(?: key)?/#) { return ["do": "key", "keys": m.1 == "enter" ? "return" : String(m.1)] }
         if l.wholeMatch(of: #/(take|save) a screenshot|screenshot( this| the screen)?|save (this|it) as a screenshot/#) != nil { return ["do": "screenshot"] }
         // a plain "search for X" is left to the model: it usually means the search box of the app in front
@@ -292,6 +334,7 @@ public final class Pilot {
         }
         guard let m = t.wholeMatch(of: #/(?i)(open up|open|launch|start|go to|switch to) (.+)/#) else { return nil }
         var what = String(m.2)
+        if what.lowercased().hasPrefix("back to ") { what = String(what.dropFirst(8)) }  // "go to back to Chrome", as it is sometimes said
         // a site as it is said and as the speech model writes it: "amazon helper demo dot com", "Amazon HelperDemo.com"
         var joined = what.replacingOccurrences(of: " dot ", with: ".", options: .caseInsensitive)
         if joined.lowercased().hasPrefix("the ") { joined = String(joined.dropFirst(4)) }
@@ -320,7 +363,8 @@ public final class Pilot {
     /// One spoken or typed request, start to finish.
     /// `overheard`: said in an open listening session with no name, so it may not have been said to Glide at all.
     /// `spoken`: the words came through the microphone, so a speech model wrote them down.
-    public func handle(_ text: String, heard overheard: Bool = false, spoken: Bool = false) -> [String: Any] {
+    public func handle(_ said: String, heard overheard: Bool = false, spoken: Bool = false) -> [String: Any] {
+        let text = spoken ? Pilot.mend(said) : said
         unsure = overheard && question == nil && config.skipOthers  // an answer to Glide's own question is for Glide
         self.spoken = spoken
         // A task still with Claude Code is replaced by this one: it is taken back if not yet picked up, and its late steps are refused.
@@ -343,7 +387,9 @@ public final class Pilot {
         }
         agent.said = request
         agent.reading = Pilot.isQuestion(text)
-        agent.tabs = text.range(of: #"\btabs?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        // going somewhere or closing something in a browser is about its tabs, whether or not the word is said
+        agent.tabs = text.range(of: #"\b(tabs?|pages?|close|closed|switch|go(ing)? (back )?to|back to)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        agent.before = talk.last.map { CFAbsoluteTimeGetCurrent() - $0.at < 120 ? $0.said : "" } ?? ""
 
         // words from an open microphone may be a video's or a call's: those wait until the planner has taken them as meant for Glide (below)
         if let memory, !unsure, let fact = Pilot.toRemember(request) { return remember(fact, in: memory) }
@@ -362,8 +408,17 @@ public final class Pilot {
             // the screen no longer fits the recipe: carry on from here with a model
         }
 
+        // "go to WhatsApp" in the browser, with WhatsApp open in a tab: that tab, at once. Said with the person's own word for it,
+        // so no title a page gave itself is repeated back.
+        if !request.contains("\n"), let name = Pilot.goTo(request), agent.goToTab(name) != nil {
+            onState?(.acting, "")
+            log.write(["do": "instant", "tab": true])
+            via = "Instant"
+            return finish(.idle, "done", "Switched to the \(name) tab.")
+        }
+
         // "open Chrome", "go to github.com": nothing to think about, so no model is asked
-        if !request.contains("\n"), let quick = Pilot.instant(request, apps: Agent.installedApps()) {
+        if !request.contains("\n"), let quick = Pilot.instant(request, apps: Agent.installedApps(), steering: steering) {
             onState?(.acting, "")
             _ = agent.read()  // "close this window" means the app in front now, not the one the last request read
             let r = run([quick])
@@ -371,6 +426,7 @@ public final class Pilot {
             case "done":
                 log.write(["do": "instant"])
                 via = "Instant"
+                if quick["do"] as? String == "key", ["left", "right", "up", "down"].contains(quick["keys"] as? String ?? "") { arrow = CFAbsoluteTimeGetCurrent() }
                 let what = quick["name"] as? String ?? URL(string: quick["url"] as? String ?? "")?.host?.replacingOccurrences(of: "www.", with: "") ?? "it"
                 switch quick["do"] as? String {
                 case "open_app", "open_url": return finish(.idle, "done", "Opened \(what).")
@@ -403,13 +459,13 @@ public final class Pilot {
             return finish(.idle, "done", line)
         }
         if cloud { via = key == Brain.onPlan ? "Claude, on your plan" : "Claude, on your key" }
-        var failures = 0, refusals = 0, before = Data()
+        var failures = 0, refusals = 0, empty = 0, before = Data()
         // Local rounds are free, so a long task gets room. What ends a task that is going nowhere is the same steps on the same screen.
         for round in 0..<(cloud ? 12 : 20) {
             if agent.cancelled { return finish(.idle, "cancelled", "") }
             let quiet = unsure && round == 0 && !cloud  // nothing lights up for words that may be a video or a call
             if !quiet { onState?(cloud ? .thinkingClaude : .thinkingLocal, text) }
-            let plan: Plan
+            var plan: Plan
             // Claude only gets a screen the settings allow out of this Mac
             let screen = cloud ? cloudScreen() : agent.read()
             if !cloud, config.level(app: agent.screen.appName, host: agent.screen.host) == "look" { sawKept = true }
@@ -421,6 +477,7 @@ public final class Pilot {
                 log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
                 return stuck("the local model did not answer", "\(error)")
             }
+            plan.actions = Agent.tidy(plan.actions) { [agent] id in agent.screen.elements[id].map { $0.role == "radiobutton" && !$0.inWeb } ?? false }
             log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count, "lines": screen["count"] as? Int ?? 0])
@@ -451,6 +508,20 @@ public final class Pilot {
                 failed.append("FAILED: hand_off (there is nobody to hand this to: do it yourself, one screen at a time)")
                 continue
             }
+            // Nothing done and nothing said reads as not having heard. The planner is asked once more, and after that Glide says so itself.
+            if plan.actions.isEmpty, trail.isEmpty, plan.say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if unsure {  // words that may not have been meant for Glide: left alone, as "ignore" is
+                    log.write(["do": "skipped", "chars": heard.count])
+                    began = 0
+                    onState?(.idle, "")
+                    onSkipped?()
+                    return ["status": "skipped", "say": ""]
+                }
+                empty += 1
+                if empty == 2 { return finish(.idle, "done", "I heard you, but I am not sure what to do. Say it once more, with the app or tab by name.") }
+                failed.append("FAILED: you gave no step and no answer. Do what the user asked now, or answer them in one short line.")
+                continue
+            }
             if plan.actions.isEmpty { return finished(plan.say) }
             let looked = plan.actions.contains { $0["do"] as? String == "look" }
             if cloud, looked {
@@ -465,10 +536,13 @@ public final class Pilot {
             }
             before = shape
             onState?(.acting, plan.say)
+            if let text = plan.actions.last(where: { ["type", "paste"].contains($0["do"] as? String ?? "") })?["text"] as? String, text.count >= 25 {
+                typed = (text, CFAbsoluteTimeGetCurrent())
+            }
             let r = run(plan.actions)
             switch r["status"] as? String {
             case "done":
-                if plan.done, !looked { return finished(plan.say) }
+                if plan.done, !looked, r["partial"] == nil { return finished(plan.say) }  // a plan cut short at a change of tab goes on from the new page
             case "cancelled":
                 return finish(.idle, "cancelled", "")
             case "ask_user":

@@ -12,6 +12,9 @@ final class Hotkey {
         ["option+7": "Alt+7 (Option+7)", "option+space": "Alt+Space (Option+Space)", "ctrl+space": "Control+Space"][chord] ?? chord
     }
 
+    /// Short enough for the pill: "Alt+7".
+    static func short(_ chord: String) -> String { String(label(chord).split(separator: " (").first ?? "") }
+
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private let onPress: () -> Void

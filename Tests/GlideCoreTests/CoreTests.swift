@@ -655,7 +655,7 @@ import Testing
     // the kinds the planner may send, read from its own schema: a new kind fails here until someone decides what a blocked app means for it
     let items = ((Brain.planShape()["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any]
     let kinds = Set((items?["anyOf"] as? [[String: Any]] ?? []).compactMap { ((($0["properties"] as? [String: Any])?["do"] as? [String: Any])?["enum"] as? [String])?.first })
-    let acts = ["click", "burst", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
+    let acts = ["click", "burst", "type", "paste", "key", "window", "close_tab", "look", "screenshot"]  // these touch or picture the app in front
     // these do not: they open something else, or nothing (point only draws on Glide's own overlay, and a blocked app has no element to point at)
     // (circle draws on the overlay as point does; ignore does nothing at all)
     let free = ["open_url", "open_tiled", "open_app", "point", "circle", "ignore", "note", "wait_for", "ask_user", "hand_off"]
@@ -919,4 +919,68 @@ import Testing
     let before = asked
     #expect(pilot.handle("remember that Mummy is Asha on WhatsApp")["say"] as? String == "I will remember that.")
     #expect(asked == before && brain.remembered.count == 2)
+}
+
+/// 16 Dec 2026, the second spoken session: "Always allow", a bare yes, "Right." that is not an arrow key, tabs by name.
+@Test func alwaysAllowAndTheWaysGlideGotConfused() {
+    let commit = "This looks like it sends, deletes, pays or posts, and may not be undoable."
+    // "Always allow" is offered for sending, posting and deleting in a known place, and for nothing else
+    #expect(Ask(what: "Click \"Send\"", why: commit, site: nil, place: "web.whatsapp.com").always == "send@web.whatsapp.com")
+    #expect(Ask(what: "Press Return", why: "In a message box this can send the message.", site: nil, place: "Claude").always == "send@claude")
+    #expect(Ask(what: "Click \"Send\"", why: commit, site: nil).always == nil)  // nowhere to remember it for
+    #expect(Ask(what: "Type \"your code is 123456\"", why: "The text has a 6-digit number that could be a one-time code. Real companies never ask you to send one.", site: nil, place: "Mail").always == nil)
+    #expect(Ask(what: "Press Return", why: "In Terminal this runs what was typed.", site: nil, place: "Terminal").always == nil)
+    #expect(Ask(what: "Click \"Send\"", why: "Slack is set to always ask first.", site: nil, place: "Slack").always == nil)
+    #expect(Ask(what: "Click \"Send\"", why: "Glide found this by sight and cannot tell what the click will do.", site: nil, place: "Slack").always == nil)
+
+    // a yes to Glide's own "typed, not sent yet" is the order to send; a yes to anything else is not
+    let waiting = "Typed the message into the chat. Not sent yet: let me know when you want it sent."
+    #expect(Agent.orders("Yes, indeed.", "send", after: waiting) && Agent.orders("Yes.", "send", after: "Not sent. It stays as typed: say \"send it\" when you want it sent."))
+    #expect(!Agent.orders("Yes.", "send", after: "Opened Google Chrome.") && !Agent.orders("Yes.", "delete", after: waiting) && !Agent.orders("Yes.", "send"))
+    #expect(!Agent.orders("Yes, and tell Ravi and Priya as well while you are there", "send", after: waiting))
+    #expect(Pilot.isAlways("Always allow") && Pilot.isAlways("yes, always") && !Pilot.isAlways("always ask me first") && !Pilot.isAlways("no, not always"))
+    #expect(Pilot.answer("Yes, indeed.") == true && Pilot.answer("No, no, don't send it here.") == false)
+
+    // "Wait." stops what is running and is answered at once, with no model; a longer sentence that begins with it is a request
+    #expect(Pilot.isStop("Wait.") && Pilot.isStop("No, wait") && Pilot.isStop("hold on a second") && !Pilot.isStop("wait for the page to load and then click send"))
+
+    // "Right." agrees; it is the arrow key only when asked for as a key, or between other arrows
+    func key(_ s: String, steering: Bool = false) -> String? { Pilot.instant(s, apps: [], steering: steering)?["keys"] as? String }
+    #expect(key("Right.") == nil && key("Right.", steering: true) == "right" && key("press right") == "right" && key("right arrow") == "right" && key("Left.") == "left")
+
+    // "type" with its end cut off by the speech model is mended, and nothing else is touched
+    #expect(Pilot.mend("Go back to Claude and Ty. Did you do a deep audit today?") == "Go back to Claude and type: Did you do a deep audit today?")
+    #expect(Pilot.mend("Put on a tie and go") == "Put on a tie and go" && Pilot.mend("Message Ty. He is waiting.") == "Message Ty. He is waiting.")
+    // the place a "go to" names, for the browser's tabs to be looked through before anything is opened
+    #expect(Pilot.goTo("and go to WhatsApp.") == "whatsapp" && Pilot.goTo("Go back to the Claude tab") == "claude" && Pilot.goTo("Okay, switch to Claude Duet in Chrome") == "claude duet")
+    #expect(Pilot.goTo("Go to back to Chrome.") == "chrome" && Pilot.goTo("go to the page where we talked about the invoice for last month") == nil && Pilot.goTo("open WhatsApp") == nil)
+    #expect((Pilot.instant("Go to back to Chrome.", apps: ["Google Chrome"])?["name"] as? String) == "Google Chrome")
+
+    // a tab's name the speech model wrote another way, and how tabs are gone to and closed
+    let tabs = ["WhatsApp", "Claude Duet", "MrBeast - Wikipedia"]
+    #expect(Brain.soundsLike("Go to Claude Do It. There's a tab open.", apps: ["Calculator", "Slack"], tabs: tabs).map(\.app) == ["Claude Duet"])
+    #expect(Brain.soundsLike("Go to WhatsApp", apps: ["Calculator"], tabs: tabs).isEmpty)
+    let screen: [String: Any] = ["elements": "e1 radiobutton \"WhatsApp\" value \"in front\"\ne2 radiobutton \"MrBeast - Wikipedia\"\ne3 button \"Reload\""]
+    // radio buttons that are no browser tabs (Calendar's Day, Week, Month) get no word about tabs
+    #expect(!Brain.hints("Go back to the week view.", screen: ["elements": "e1 radiobutton \"Day\"\ne2 radiobutton \"Week\""]).contains("tabs"))
+    #expect(Brain.hints("Close all the Wikipedia pages.", screen: screen).contains("close_tab") && Brain.hints("Close all the Wikipedia pages.", screen: screen).contains("cmd+shift+w"))
+    #expect(!Brain.hints("What is on this page?", screen: ["elements": "e1 button \"Reload\""]).contains("close_tab"))
+    #expect(Agent.judge(["do": "close_tab", "id": "e2"], element: ("radiobutton", "Buy a monitor - Amazon.in", false), focusedRole: nil, app: "Google Chrome", host: nil, config: Config(), request: "close the Amazon tab") == .allow)
+
+    // a tab closed the long way round becomes the one step that closes that tab; a click on anything else is left alone
+    let long: [[String: Any]] = [["do": "click", "id": "e3"], ["do": "key", "keys": "cmd+w"], ["do": "click", "id": "e9"], ["do": "key", "keys": "cmd+w"], ["do": "key", "keys": "cmd+t"]]
+    let tidied = Agent.tidy(long) { $0 == "e3" }
+    #expect(tidied.map { "\($0["do"] ?? "") \($0["id"] ?? $0["keys"] ?? "")" } == ["close_tab e3", "click e9", "key cmd+w", "key cmd+t"])
+
+    // answered "Always allow" once, sending there is not asked about again; anywhere else, and for anything else, it still is
+    var config = Config()
+    config.alwaysAllow = ["send@web.whatsapp.com"]
+    func settled(_ what: String, _ why: String, _ place: String?, _ request: String = "tell her I am on my way") -> Bool {
+        Agent.answered(why, what: what, place: place, request: request, before: "", config: config)
+    }
+    #expect(settled("Click \"Send\"", commit, "web.whatsapp.com") && settled("Press Return", "In a message box this can send the message.", "web.whatsapp.com"))
+    #expect(!settled("Click \"Send\"", commit, "mail.google.com") && !settled("Click \"Delete chat\"", commit, "web.whatsapp.com"))
+    #expect(!settled("Type \"the code is 123456\"", "The text has a 6-digit number that could be a one-time code. Real companies never ask you to send one.", "web.whatsapp.com"))
+    #expect(settled("Click \"Send\"", commit, "mail.google.com", "Send it."))  // the order itself still is the yes
+    #expect(!Guard.buys(role: "radiobutton", label: "x") && Agent.judge(["do": "click", "id": "e1"], element: ("button", "Buy now", false), focusedRole: nil, app: "Google Chrome", host: "web.whatsapp.com", config: config, request: "buy it") != .allow)
 }

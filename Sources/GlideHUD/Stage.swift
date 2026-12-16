@@ -42,6 +42,7 @@ extension HUDState {
     private(set) var size: CGFloat = 1
     /// A task is running, so the pill keeps its right end free for the stop button.
     var stoppable = false { didSet { if stoppable != oldValue { layoutPill(duration: 0.2) } } }
+    var keyRoom: CGFloat = 26 { didSet { if keyRoom != oldValue, stoppable { layoutPill(duration: 0.2) } } }  // the muted button is larger
     /// The colour of the written line, when the person asked for one ("write that in red"). Nil is the usual white.
     var ink: NSColor? { didSet { title.foregroundColor = (ink ?? NSColor(white: 1, alpha: 0.95)).cgColor } }
     private let plainFont = NSFont.systemFont(ofSize: 14, weight: .medium), bigFont = NSFont.systemFont(ofSize: 20, weight: .semibold)
@@ -204,7 +205,7 @@ extension HUDState {
 
     func layoutPill(duration: Double) {
         let rs = rows()
-        let pad: CGFloat = stoppable ? 26 : 0  // room at the right end for the stop button, which the window draws
+        let pad: CGFloat = stoppable ? keyRoom : 0  // room at the right end for the stop button, which the window draws
         var w: CGFloat = 44 + pad, h: CGFloat = 44
         var th: CGFloat = 18
         let qh: CGFloat = question.isEmpty ? 0 : 17  // the question, small and dim, above the answer

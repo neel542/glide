@@ -103,7 +103,7 @@ public final class Brain {
             "items": ["anyOf": [
                 step("click", ["id"]), step("click", ["target"]), step("type", ["id", "text"]), step("paste", ["text"]), step("key", ["keys"]),
                 step("open_url", ["url"]), step("open_tiled", ["urls"]), step("open_app", ["name"]), step("window", ["to"]), step("point", ["id", "text"]), step("note", ["text"]),
-                step("circle", ["id"]), step("ignore", []), step("burst", ["id", "times"]),
+                step("circle", ["id"]), step("ignore", []), step("burst", ["id", "times"]), step("close_tab", ["id"]),
                 step("look", []), step("screenshot", []), step("wait_for", ["what"]), step("ask_user", ["question"]), step("hand_off", ["why"]),
             ]],
         ]
@@ -229,6 +229,8 @@ public final class Brain {
         // only before Glide's first step: its own clicks move the pointer, and where it left it says nothing about "this"
         if history.isEmpty, let on = screen["pointer"] as? String, !on.isEmpty { r += "The user's pointer is on \(on): \"this\", \"that\" and \"here\" in the request mean that element.\n" }
         if screen["sight"] as? Bool == false { r += "No picture of the screen can be taken right now, so look and screenshot would fail: act through the listed elements, keys and addresses.\n" }
+        // Glide has been typing what the person dictates: what they say next may be the next message, not an order
+        let dictating = talk.contains { $0.hasPrefix("(The last message you typed") }
         if heard {
             r += "The request below was heard by the microphone in an open listening session (rule 18).\n"
         } else if spoken {
@@ -237,7 +239,15 @@ public final class Brain {
             r += "The request below was spoken to you by the user and written down by a speech model, which often gets names wrong. A name in it that is no app, site or thing you know was misheard: take the one that sounds nearest among the apps on this Mac and what is on screen, and never invent a web address for it."
             if !cloud, !apps.isEmpty { r += " Apps on this Mac: \(apps.joined(separator: ", "))." }
             r += "\n"
-            for (heard, app) in Brain.soundsLike(request, apps: apps) { r += "\"\(heard)\" in the request sounds like the app \(app).\n" }
+            // the browser's tabs are names only this Mac knows too ("Claude Do It" is the tab Claude Duet)
+            let tabs = elements.split(separator: "\n").compactMap { $0.firstMatch(of: #/^e\d+ radiobutton "(.+?)"/#).map { String($0.1) } }
+            for (heard, name) in Brain.soundsLike(request, apps: apps, tabs: tabs) {
+                r += "\"\(heard)\" in the request sounds like \(apps.contains(name) ? "the app \(name)" : "the open tab \"\(name)\"").\n"
+            }
+        }
+        // said last, next to the words it is about: further up it was followed one run and not the next
+        if dictating {
+            r += "The user has been dictating messages for a box on screen, and the words below may be the next message instead of an order. They are an order when they tell you to do something on this Mac (go, open, close, click, type, send, stop, wait) or speak about what you did here. They are the next message when they are said to someone else: a question about work that is not in this conversation, a follow-up, a greeting. The next message gets one step and no other: type it into that box, word for word, without sending it, and say it is typed. Words can hold both, an order to go somewhere and then the message (\"go back to the chat and type: ...\"): do the going only if you are not there already, then type the message. Never answer such words yourself, and never use note or look for them.\n"
         }
         return (s, r + "Request: \(request)")
     }
@@ -246,12 +256,16 @@ public final class Brain {
     /// measured, every line added there shifted how the planner treats requests the line has nothing to do with (a human check, overheard talk).
     /// Words of a spoken request that nearly spell an app on this Mac ("Chargib T" and ChatGPT, "sticky" and Stickies), for a request
     /// that is about an app. The planner is told the likeness and decides: nothing is opened on a likeness alone.
-    static func soundsLike(_ request: String, apps: [String]) -> [(heard: String, app: String)] {
-        guard request.firstMatch(of: #/(?i)\b(open|launch|start|go to|switch to|close|quit|app|apps|application)\b/#) != nil else { return [] }
+    static func soundsLike(_ request: String, apps: [String], tabs: [String] = []) -> [(heard: String, app: String)] {
+        guard request.firstMatch(of: #/(?i)\b(open|launch|start|go to|back to|switch to|close|quit|app|apps|application|tabs?)\b/#) != nil else { return [] }
         let words = request.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        let names = apps.map { (name: $0, letters: Array($0.lowercased().filter { $0.isLetter || $0.isNumber })) }.filter { $0.letters.count >= 4 }
+        // a tab is known by its own name: "Claude Duet", not the "- Claude" or "| Site" that follows it
+        let pages: [String] = tabs.flatMap { (title: String) -> [String] in
+            title.split { "-|\u{2013}\u{2014}\u{00B7}\u{2022}".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }
+        }.filter { $0.split(separator: " ").count <= 3 }
+        let names = (apps + pages).map { (name: $0, letters: Array($0.lowercased().filter { $0.isLetter || $0.isNumber })) }.filter { $0.letters.count >= 4 }
         var best: [String: (heard: String, score: Double)] = [:]
-        for n in 1...2 where words.count >= n {
+        for n in 1...3 where words.count >= n {
             for i in 0...(words.count - n) {
                 let heard = words[i..<(i + n)].joined(separator: " "), letters = Array(heard.lowercased().filter { $0 != " " })
                 guard letters.count >= 4 else { continue }
@@ -274,7 +288,11 @@ public final class Brain {
             h += "For many clicks on one thing use {\"do\": \"burst\", \"id\": \"<element id>\", \"times\": \"<how many>\"}: about 600 clicks a second, so a 5 second click test takes 3000. You can click this fast: never answer that you cannot.\n"
         }
         if request.firstMatch(of: #/(?i)\b(write|type|draft|compose|dictate|jot|note down)\b/#) != nil, request.firstMatch(of: #/(?i)\b(send|post|submit|reply)\b/#) == nil {
-            h += "Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, and say it is typed, never that it was sent.\n"
+            h += "Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, and say it is typed, never that it was sent. Type the user's words for the message whole, as they said them: do not shorten them, and do not answer a question that is part of them.\n"
+        }
+        // only a browser's tabs carry "in front": Calendar's Day, Week and Month are radio buttons too, and were called tabs here
+        if (screen["elements"] as? String ?? "").contains("\" value \"in front\""), request.firstMatch(of: #/(?i)\b(tabs?|pages?|close|closed|switch|go(ing)? (back )?to|back to)\b/#) != nil {
+            h += "The browser's open tabs are the radiobutton lines, and the one with value \"in front\" is showing now: never click that one, you are there already, so go on to the rest of what was asked. To close a tab the only step is {\"do\": \"close_tab\", \"id\": \"<tab id>\"}, once for each tab the user means: never click the tab first, never press cmd+w (it closes whichever tab is in front) and never cmd+shift+w (it closes the whole window). To go to a tab, click its line, never the browser's tab search (cmd+shift+a): when what the user names is open in a tab, that click is the whole step, and \"already open\" with nothing done is never the answer.\n"
         }
         if request.firstMatch(of: #/(?i)\b(website|web ?site|site|web ?page|homepage|home page)\b/#) != nil {
             h += "Never make up a web address: use one only if the user said it, it is on the screen, or it is the well-known home of a well-known site. For any other name, open a web search for it.\n"

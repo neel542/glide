@@ -28,7 +28,7 @@
   "app": "Google Chrome",
   "site": "www.google.com",
   "elements": [
-   "e1 radiobutton \"New Tab\"",
+   "e1 radiobutton \"New Tab\" value \"in front\"",
    "e2 textfield \"Address and search bar\"",
    "e3 button \"Reload\"",
    "e4 link \"Gmail\"",
@@ -172,9 +172,9 @@
   "elements": [
    "e1 heading \"Bengaluru, Karnataka Weather\"",
    "e2 statictext \"As of 4:43 PM IST\"",
-   "e3 statictext \"30\u00b0\"",
+   "e3 statictext \"30°\"",
    "e4 statictext \"Fair\"",
-   "e5 statictext \"Feels like 30\u00b0\"",
+   "e5 statictext \"Feels like 30°\"",
    "e6 statictext \"Air Quality Index 90 Moderate\"",
    "e7 button \"See details\""
   ],

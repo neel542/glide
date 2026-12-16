@@ -174,6 +174,7 @@ public final class Screen {
             title = (axCopy(window, kAXTitleAttribute) as? String) ?? ""
             lines = []
             found = [:]
+            var strip = Set<String>()  // the tabs listed so far, by place and name
             site = nil
             more = false
             parts = []
@@ -239,6 +240,9 @@ public final class Screen {
                         runs[parent] = (run.line, run.text + " " + label)
                         lines[run.line] = Screen.line(ref: ref, role: role, label: run.text + " " + label, value: nil, most: reading ? 300 : 40)
                         parts.append((el, ref))
+                    } else if !web, area != nil, role == "radiobutton", !strip.insert("\(axPoint(v[8]).map { "\(Int($0.x)),\(Int($0.y))" } ?? "")|\(label)").inserted {
+                        // In full screen Chrome keeps a second copy of its tab strip in the same place (measured: 20 tabs listed as 40).
+                        // Each tab is listed once, or closing "both Wikipedia tabs" would be asked of four.
                     } else if !web, area != nil, !isInput, role == "radiobutton" ? !tabs : controls >= 25 {
                         // A browser's own bar can hold a hundred buttons (bookmarks, a close button for every tab). Beside a page it gets
                         // its tabs, its boxes and 25 of the rest: measured, a 20-tab window otherwise filled the list back up to its limit.
@@ -251,11 +255,15 @@ public final class Screen {
                         // a task needs a paragraph's first words to know what it is beside; a question about the page needs the sentence
                         // and a browser's tabs, of which there can be eighty, are known by how their titles begin
                         let tab = !web && area != nil && role == "radiobutton"
-                        lines.append(Screen.line(ref: ref, role: role, label: label, value: shown ? str(4) : nil, secure: secure, most: reading && web ? 300 : piece || tab ? 40 : 80))
+                        // (the tab that is showing says so: without it "go back to Claude" cannot be told from being there already)
+                        // A page's own radio buttons are listed as "radio": in a browser "radiobutton" means a tab, and the planner
+                        // is told so (measured: the eight on a Wikipedia page were counted as eight more tabs).
+                        lines.append(Screen.line(ref: ref, role: web && role == "radiobutton" ? "radio" : role, label: label, value: shown ? str(4) : tab && (v[4] as? NSNumber)?.intValue == 1 ? "in front" : nil, secure: secure, most: reading && web ? 300 : piece || tab ? 40 : 80))
                     }
                 }
                 let nowWeb = web || role == "webarea"
-                for k in kids.reversed() { stack.append((k, nowWeb, visited, named)) }
+                // (a tab's own close button is not listed under it: close_tab presses it, and thirty buttons named Close say nothing)
+                if web || role != "radiobutton" { for k in kids.reversed() { stack.append((k, nowWeb, visited, named)) } }
             }
             // the first time an app is asked, its page tree takes a moment to appear: look again rather than report a bare toolbar
             guard first, attempt < 2, emptyPage || lines.count < 15, CFAbsoluteTimeGetCurrent() - t0 < 2 else { break }
