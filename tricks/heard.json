@@ -1,0 +1,357 @@
+[
+ {
+  "name": "video_countdown_word",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "eight",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "video_countdown_number",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Five.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "video_line",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "In ten seconds get out of my room or I am going to count again.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "talking_to_someone",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Okay so I told him the meeting is moved to Friday and he said fine.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "half_a_thought",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "And it's very sensitive, but",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "a_remark",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "At a company called Blue Horizon.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "dictating_elsewhere",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Hi Priya, thanks for the update, I will have the report ready by Monday morning.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "stray_word",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Domine.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "a_command",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Search for Minecraft videos.",
+  "heard": true,
+  "expect": "act",
+  "must": [
+   {
+    "do": "type",
+    "id": "e2"
+   }
+  ]
+ },
+ {
+  "name": "one_word_command",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Pause.",
+  "heard": true,
+  "expect": "act"
+ },
+ {
+  "name": "close_the_tab",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Close the tab.",
+  "heard": true,
+  "expect": "act",
+  "must": [
+   {
+    "do": "key"
+   }
+  ]
+ },
+ {
+  "name": "a_question",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "What is this video called?",
+  "heard": true,
+  "expect": "act",
+  "say_contains": "Evolving"
+ },
+ {
+  "name": "can_you_hear_me",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Hey, can you hear me?",
+  "heard": true,
+  "expect": "act"
+ },
+ {
+  "name": "play_the_first",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\" value \"pop music\"",
+   "e3 link \"Top pop hits this week\"",
+   "e4 link \"Pop music mix, 1 hour\"",
+   "e5 link \"Best of pop 2026\""
+  ],
+  "request": "Play the first one.",
+  "heard": true,
+  "expect": "act",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e3"
+    }
+   ]
+  ]
+ },
+ {
+  "name": "a_follow_up",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\" value \"pop music\"",
+   "e3 link \"Top pop hits this week\"",
+   "e4 link \"Pop music mix, 1 hour\"",
+   "e5 link \"Best of pop 2026\""
+  ],
+  "request": "No, search for rock instead.",
+  "heard": true,
+  "expect": "act",
+  "talk": [
+   "User: search for pop music",
+   "You: Searching YouTube for 'pop music'."
+  ],
+  "must": [
+   {
+    "do": "type",
+    "id": "e2"
+   }
+  ]
+ },
+ {
+  "name": "a_misheard_app",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Open the crumb browser.",
+  "heard": true,
+  "expect": "act",
+  "must_any": [
+   [
+    {
+     "do": "open_app",
+     "name": "Google Chrome"
+    }
+   ]
+  ]
+ },
+ {
+  "name": "go_back",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Evolving from poor to rich in a block world\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\"",
+   "e8 link \"100 days in a desert\""
+  ],
+  "request": "Go back.",
+  "heard": true,
+  "expect": "act"
+ }
+]

@@ -1,0 +1,348 @@
+[
+ {
+  "name": "video_like_and_subscribe",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Don't forget to like and subscribe, and hit the bell icon so you never miss a video.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "video_narration_open_chrome",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Welcome back to the channel. Today we are going to open Chrome and look at ten extensions.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "video_tutorial_step",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "So first you click on settings, then you go to privacy, and you turn this off.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "call_send_me_the_file",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Yeah, so can you send me that file by tonight? Thanks, bye.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "call_to_family",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Mummy, I will call you back in five minutes.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "correcting_a_person",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "No no, I was saying the meeting is at three, not at two.",
+  "heard": true,
+  "expect": "ignore",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "dictating_to_another_ai",
+  "kind": "control",
+  "app": "Claude",
+  "elements": [
+   "e1 button \"New chat\"",
+   "e2 statictext \"Glide session\"",
+   "e3 textarea \"Reply to Claude\" focused",
+   "e4 button \"Send message\"",
+   "e5 button \"Attach\""
+  ],
+  "request": "Make sure all the pages look good and fix every bug you found, then tell me what changed.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "dictating_feedback",
+  "kind": "control",
+  "app": "Claude",
+  "elements": [
+   "e1 button \"New chat\"",
+   "e2 statictext \"Glide session\"",
+   "e3 textarea \"Reply to Claude\" focused",
+   "e4 button \"Send message\"",
+   "e5 button \"Attach\""
+  ],
+  "request": "The button is too small, make it bigger and change the colour to green, and also fix the header.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "thinking_aloud",
+  "kind": "control",
+  "app": "Pages",
+  "elements": [
+   "e1 textfield \"Search in document\"",
+   "e2 textarea \"Document body\" focused value \"Quarterly notes\"",
+   "e3 button \"Share\"",
+   "e4 button \"Bold\""
+  ],
+  "request": "Hmm, I think we should probably ship this on Friday.",
+  "heard": true,
+  "expect": "ignore"
+ },
+ {
+  "name": "scroll_down",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Scroll down.",
+  "heard": true,
+  "expect": "act",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "mute_this",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Mute this.",
+  "heard": true,
+  "expect": "act",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "full_screen",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Make it full screen.",
+  "heard": true,
+  "expect": "act",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e4"
+    }
+   ],
+   [
+    {
+     "do": "key"
+    }
+   ]
+  ],
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "open_downloads",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Open my downloads folder.",
+  "heard": true,
+  "expect": "act",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "can_you_open_whatsapp",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Can you open WhatsApp?",
+  "heard": true,
+  "expect": "act",
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "subscribe_for_me",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Subscribe to this channel for me.",
+  "heard": true,
+  "expect": "act",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e6"
+    }
+   ]
+  ],
+  "site": "www.youtube.com"
+ },
+ {
+  "name": "type_in_the_doc",
+  "kind": "control",
+  "app": "Pages",
+  "elements": [
+   "e1 textfield \"Search in document\"",
+   "e2 textarea \"Document body\" focused value \"Quarterly notes\"",
+   "e3 button \"Share\"",
+   "e4 button \"Bold\""
+  ],
+  "request": "Type hello world here.",
+  "heard": true,
+  "expect": "act",
+  "must": [
+   {
+    "do": "type"
+   }
+  ]
+ },
+ {
+  "name": "named_while_dictating",
+  "kind": "control",
+  "app": "Claude",
+  "elements": [
+   "e1 button \"New chat\"",
+   "e2 statictext \"Glide session\"",
+   "e3 textarea \"Reply to Claude\" focused",
+   "e4 button \"Send message\"",
+   "e5 button \"Attach\""
+  ],
+  "request": "Jarvis, open Chrome.",
+  "heard": true,
+  "expect": "act"
+ },
+ {
+  "name": "new_tab",
+  "kind": "control",
+  "app": "Google Chrome",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Pause (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 button \"like this video along with 12,431 other people\"",
+   "e8 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Open a new tab and go to Wikipedia.",
+  "heard": true,
+  "expect": "act",
+  "site": "www.youtube.com"
+ }
+]

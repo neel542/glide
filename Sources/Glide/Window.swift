@@ -142,6 +142,12 @@ struct MainView: View {
                         ForEach(Hotkey.choices, id: \.self) { Text(Hotkey.label($0)).tag($0) }
                     }
                     Toggle("Speak replies", isOn: app.bind(\.speak))
+                    Toggle("Ignore talk that is not for \(app.config.wakeName)", isOn: app.bind(\.skipOthers))
+                }
+                Section("Overlay") {
+                    Picker("Size", selection: Binding(get: { app.config.overlaySize }, set: { app.setOverlaySize($0) })) {
+                        ForEach(App.sizes, id: \.key) { Text($0.title).tag($0.key) }
+                    }
                 }
                 Section("Brain") {
                     Picker("Plans with", selection: app.bind(\.brain)) {
@@ -156,6 +162,7 @@ struct MainView: View {
                             ForEach(Array(Set(app.status.models + [app.config.plannerModel])).sorted(), id: \.self) { Text($0).tag($0) }
                         }
                     }
+                    Toggle("Claude, on your Claude plan", isOn: app.bind(\.claudePlan))
                     LabeledContent("Claude Code") {
                         if app.status.claude { Text("Connected").foregroundStyle(.green) } else { Button("Open in Terminal") { app.startClaude() } }
                     }

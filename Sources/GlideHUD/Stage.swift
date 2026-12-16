@@ -36,7 +36,16 @@ extension HUDState {
     private(set) var color = HUDState.listening.tint
     private var text = "", question = "", steps: [String] = [], done = 0
     private(set) var scale: CGFloat = 2
-    private let titleFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    /// How much larger than its own layout the pill, the pointer and the marks are drawn. 1 is the size they were designed at.
+    private(set) var size: CGFloat = 1
+    /// A task is running, so the pill keeps its right end free for the stop button.
+    var stoppable = false { didSet { if stoppable != oldValue { layoutPill(duration: 0.2) } } }
+    /// The colour of the written line, when the person asked for one ("write that in red"). Nil is the usual white.
+    var ink: NSColor? { didSet { title.foregroundColor = (ink ?? NSColor(white: 1, alpha: 0.95)).cgColor } }
+    private let plainFont = NSFont.systemFont(ofSize: 14, weight: .medium), bigFont = NSFont.systemFont(ofSize: 20, weight: .semibold)
+    /// What Glide says to the person at the end is written large. What it is doing stays small.
+    private var written = false
+    private var titleFont: NSFont { written ? bigFont : plainFont }
     private let askFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
     private let stepFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     let tagFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -70,6 +79,7 @@ extension HUDState {
         root.addSublayer(pill)
         pill.backgroundColor = pillFill
         pill.cornerRadius = 22 // circular curve keeps the 44 pt orb-only state a true circle
+        pill.anchorPoint = CGPoint(x: 0.5, y: 1) // it hangs from its top centre, so a larger size grows downwards and to both sides
         pill.shadowColor = NSColor.black.cgColor; pill.shadowOpacity = 0.28
         pill.shadowRadius = 14; pill.shadowOffset = CGSize(width: 0, height: -4)
         for l in [orb, ask, title, list] { pill.addSublayer(l) }
@@ -127,7 +137,7 @@ extension HUDState {
         self.scale = scale
         CATransaction.begin(); CATransaction.setDisableActions(true)
         root.frame = CGRect(origin: .zero, size: size)
-        for t in [ask, title, tag] { t.contentsScale = scale }
+        for t in [ask, title, tag] { t.contentsScale = scale * self.size }
         let r = root.bounds.insetBy(dx: 1, dy: 1), k: CGFloat = 12 // close to the rounded corners of Mac displays
         let loop = CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil)
         line.frame = root.bounds; line.path = loop
@@ -159,6 +169,18 @@ extension HUDState {
         layoutPill(duration: 0)
     }
 
+    /// Draws the pill, the pointer with its tag, and the marks this many times larger.
+    func setSize(_ k: CGFloat) {
+        size = k
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for t in [ask, title, tag] { t.contentsScale = scale * self.size }
+        let p = (1 + size) / 2  // the pointer and its tag grow half as much: they sit on the thing they point at
+        body.setAffineTransform(CGAffineTransform(scaleX: p, y: p))
+        tagBox.setAffineTransform(CGAffineTransform(scaleX: p, y: p))
+        CATransaction.commit()
+        layoutPill(duration: 0)
+    }
+
     func measure(_ s: String, _ f: NSFont) -> CGFloat {
         ceil((s as NSString).size(withAttributes: [.font: f]).width)
     }
@@ -180,30 +202,37 @@ extension HUDState {
 
     private func layoutPill(duration: Double) {
         let rs = rows()
-        var w: CGFloat = 44, h: CGFloat = 44
+        let pad: CGFloat = stoppable ? 26 : 0  // room at the right end for the stop button, which the window draws
+        var w: CGFloat = 44 + pad, h: CGFloat = 44
         var th: CGFloat = 18
         let qh: CGFloat = question.isEmpty ? 0 : 17  // the question, small and dim, above the answer
         if !text.isEmpty || !rs.isEmpty || qh > 0 {
             let tw = max(measure(text, titleFont), measure(question, askFont), rs.map { 18 + measure($0.1, stepFont) }.max() ?? 0)
-            w = min(max(tw + 44 + 20, 200), 560)
-            th = textHeight(width: w - 64)
+            w = min(max(tw + 44 + 20 + pad, 200), written ? 680 : 560, max(200, (root.bounds.width - 80) / size))
+            th = textHeight(width: w - 64 - pad)
             h = 26 + qh + th + (rs.isEmpty ? 0 : CGFloat(rs.count) * 18 + 6)
         }
-        let f = CGRect(x: ((root.bounds.width - w) / 2).rounded(), y: root.bounds.height - topInset - h, width: w, height: h)
+        // laid out at its own size and drawn `size` times larger: `f` is where it shows, for the blur under it
+        let top = CGPoint(x: (root.bounds.width / 2).rounded(), y: root.bounds.height - topInset)
+        let half = (w * size / 2).rounded()
+        let f = CGRect(x: top.x - half, y: top.y - h * size, width: half * 2, height: h * size)
         let below = h - 13 - qh - th  // where the title ends and the steps begin
 
         CATransaction.begin()
         CATransaction.setDisableActions(duration == 0)
         CATransaction.setAnimationDuration(duration); CATransaction.setAnimationTimingFunction(ease)
-        pill.frame = f
+        pill.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        pill.position = top
+        pill.setAffineTransform(CGAffineTransform(scaleX: size, y: size))
         pill.shadowPath = CGPath(roundedRect: pill.bounds, cornerWidth: 22, cornerHeight: 22, transform: nil)
         orb.position = CGPoint(x: 22, y: h - 22)
-        ask.frame = CGRect(x: 44, y: h - 12 - 15, width: w - 64, height: 15)
+        ask.frame = CGRect(x: 44, y: h - 12 - 15, width: w - 64 - pad, height: 15)
         ask.string = question
-        title.frame = CGRect(x: 44, y: below, width: w - 64, height: th)
+        title.font = titleFont; title.fontSize = titleFont.pointSize
+        title.frame = CGRect(x: 44, y: below, width: w - 64 - pad, height: th)
         title.string = text
         title.mask?.frame = title.bounds
-        list.frame = CGRect(x: 44, y: 0, width: w - 64, height: below)
+        list.frame = CGRect(x: 44, y: 0, width: w - 64 - pad, height: below)
         list.sublayers = nil
         for (i, r) in rs.enumerated() {
             let y = below - 9 - CGFloat(i + 1) * 18
@@ -225,7 +254,7 @@ extension HUDState {
             }
             let t = CATextLayer()
             t.frame = CGRect(x: 18, y: y + 1, width: w - 82, height: 16)
-            t.font = stepFont; t.fontSize = stepFont.pointSize; t.contentsScale = scale; t.truncationMode = .end
+            t.font = stepFont; t.fontSize = stepFont.pointSize; t.contentsScale = scale * size; t.truncationMode = .end
             t.foregroundColor = NSColor(white: 1, alpha: [0.45, 0.95, 0.55][r.0]).cgColor
             t.string = r.1
             list.addSublayer(icon); list.addSublayer(t)
@@ -240,8 +269,9 @@ extension HUDState {
     /// Seconds the text needs to be read: 2.5 for a word or two, up to 15 for a long answer.
     var readTime: Double { max(2.5, min(15, Double(text.count) / 14)) }
 
-    func set(text new: String, animated: Bool) {
+    func set(text new: String, animated: Bool, written: Bool = false) {
         let changed = new != text
+        self.written = written
         text = new
         layoutPill(duration: animated ? 0.2 : 0)
         title.mask = nil
@@ -303,7 +333,15 @@ extension HUDState {
         if state != .acting { endTyping(reduce: reduce) }
         motion(state, reduce: reduce)
         if state == .stopped { return flash() }
-        if activate, !reduce { sweep() }
+        if activate, !reduce {
+            sweep()
+            // it pops onto the screen: a little small at first, then springs to its size
+            let pop = CASpringAnimation(keyPath: "transform.scale")
+            pop.fromValue = 0.8 * size; pop.toValue = size
+            pop.damping = 13; pop.stiffness = 240
+            pop.duration = pop.settlingDuration
+            pill.add(pop, forKey: "pop")
+        }
     }
 
     /// Each state moves differently, so it reads at a glance without the colour or the words:
@@ -414,7 +452,7 @@ extension HUDState {
         if reduce { return }
         calm(glow, "breathe")
         sweep()
-        confetti(from: CGPoint(x: pill.frame.minX + orb.position.x, y: pill.frame.minY + orb.position.y))
+        confetti(from: pill.convert(orb.position, to: root))
     }
 
     func level(_ v: CGFloat) {
@@ -442,7 +480,7 @@ extension HUDState {
         arrow.opacity = 1; shade.opacity = 1; beam.opacity = 0
         for (a, alpha) in zip(arcs, arcAlpha) { a.opacity = alpha }
         bloom.opacity = 1; bloom.shadowRadius = 18; core.setAffineTransform(.identity)
-        text = ""; question = ""; steps = []; done = 0; title.mask = nil
+        text = ""; question = ""; steps = []; done = 0; title.mask = nil; written = false
         CATransaction.commit()
         layoutPill(duration: 0)
     }

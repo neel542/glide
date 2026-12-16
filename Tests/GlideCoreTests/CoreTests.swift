@@ -53,6 +53,129 @@ import Testing
     #expect(Sentences.text(w, after: 0) == "Open Chrome. Then find")
 }
 
+@Test func aStepIsReadyBeforeTheSentenceEnds() {
+    func words(_ s: String) -> [Word] { s.split(separator: " ").enumerated().map { (String($0.element), Double($0.offset) * 0.3, Double($0.offset) * 0.3 + 0.25) } }
+    let a = Sentences.ready(words("Open Calculator and type five plus"), after: 0)
+    #expect(a.map { $0.text } == ["Open Calculator"] && a.first?.whole == false)
+    #expect(a.first.map { Sentences.text(words("Open Calculator and type five plus"), after: $0.end) } == "type five plus")  // "and" went with the step
+    #expect(Sentences.ready(words("Open Chrome and then go to"), after: 0).map { $0.text } == ["Open Chrome"])
+    #expect(Sentences.ready(words("Open Chrome and"), after: 0).isEmpty)  // the last word heard may still change
+    #expect(Sentences.ready(words("Google cats and dogs for"), after: 0).isEmpty)  // "and dogs" is not a new step
+    // a search takes every word after it, so only a full stop ends one
+    #expect(Sentences.ready(words("Search YouTube for rock and play the first"), after: 0).first?.whole == false)
+    #expect(!Pilot.needsNoThought("Search YouTube for rock", whole: false) && Pilot.needsNoThought("Search YouTube for rock"))
+    #expect(Pilot.needsNoThought("go to github.com", whole: false))
+
+    #expect(Sentences.finished("Close the tab.") && Sentences.finished("Can you hear me?"))
+    #expect(!Sentences.finished("A merchant, not Amazon merchant and") && !Sentences.finished("Open four windows and.") && !Sentences.finished(""))
+    #expect(Sentences.filler("Okay.") && Sentences.filler("Mm-hmm.") && !Sentences.filler("Okay, stop.") && !Sentences.filler("eight"))
+}
+
+@Test func aSiteThePersonNamedIsTheirs() {
+    func open(_ url: String, _ said: String) -> Verdict { Guard.openURL(url, trusted: ["google.com"], named: said) }
+    #expect(open("https://amazonhelperdemo.com/pricing", "Hey, I want you to open up Amazon Helper Demo.com.") == .allow)
+    #expect(open("https://www.amazonhelperdemo.com", "go to amazon helper demo dot com") == .allow)
+    #expect(open("https://fast-search.example.org", "search for running shoes") != .allow)  // a link the screen offered
+    #expect(open("https://amazon.com.evil.io", "open amazon.com") != .allow)  // a look-alike is not the site that was named
+    #expect(open("https://amazon.net", "open amazon") != .allow)
+}
+
+@Test func theScreenComesFirstInThePlannersMessage() {
+    let brain = Brain(config: Config())
+    let screen: [String: Any] = ["app": "Notes", "elements": "e1 button \"New Note\""]
+    let a = brain.message(request: "make a note", screen: screen, history: [], cloud: false, talk: [], heard: false)
+    let b = brain.message(request: "close it", screen: screen, history: ["click New Note"], cloud: false, talk: ["User: make a note", "You: Done."], heard: true)
+    #expect(a.screen == b.screen && a.screen.hasSuffix("e1 button \"New Note\"\n\n"))  // the same for every request on this screen, so the model keeps it loaded
+    #expect(a.rest == "Request: make a note")
+    #expect(b.rest.contains("Earlier in this conversation") && b.rest.contains("heard by the microphone") && b.rest.hasSuffix("Request: close it"))
+}
+
+@Test func wordsAboutGlidesOwnWritingAndKeys() {
+    #expect(Pilot.restyle("Oh, cool. Can you actually write that in red?") == nil)  // two sentences: the model reads it
+    #expect(Pilot.restyle("Can you actually write that in red?") == .ink("red") && Pilot.restyle("make the color yellow") == .ink("yellow"))
+    #expect(Pilot.restyle("Can you make it way bigger?") == .bigger && Pilot.restyle("make the text smaller") == .smaller)
+    #expect(Pilot.restyle("Um, get rid of that.") == .clear && Pilot.restyle("get rid of the first paragraph") == nil)
+    #expect(Pilot.isGoodbye("Can we hang up and end the call?") && Pilot.isGoodbye("That's all for now.") && !Pilot.isGoodbye("hang up the poster"))
+    func key(_ s: String) -> String? { Pilot.instant(s, apps: [])?["keys"] as? String }
+    #expect(key("Left.") == "left" && key("press down") == "down" && key("Press enter") == "return" && key("left side of the page") == nil)
+}
+
+@Test func onlyStrangersGetASecondLook() {
+    var c = Config()
+    func odd(_ url: String, _ said: String) -> [String] { Agent.strangers(["do": "open_url", "url": url], config: c, request: said) }
+    #expect(odd("https://fast-search.example.org/q", "search for running shoes") == ["fast-search.example.org"])
+    #expect(odd("https://www.youtube.com/results?search_query=x", "search youtube for x").isEmpty)  // trusted
+    #expect(odd("https://amazonhelperdemo.com", "open amazon helper demo dot com").isEmpty)  // named
+    #expect(Agent.strangers(["do": "click", "id": "e1"], config: c, request: "x").isEmpty)
+    c.trustedHosts.append("example.org")
+    #expect(odd("https://fast-search.example.org/q", "search for running shoes").isEmpty)
+}
+
+@Test func claudeThroughClaudeCodeIsReadAndUsedOnlyWhenSwitchedOn() throws {
+    // Claude Code's print-mode reply: the plan is the structured output, and what was read counts cached tokens too
+    let reply = #"{"type":"result","is_error":false,"result":"x","structured_output":{"actions":[],"say":"All done.","done":true},"usage":{"input_tokens":2,"cache_creation_input_tokens":1300,"cache_read_input_tokens":40,"output_tokens":79}}"#
+    let read = try Claude.readCode(Data(reply.utf8))
+    #expect(read.tokensIn == 1342 && read.tokensOut == 79 && read.text.contains("All done."))
+    #expect(throws: (any Error).self) { try Claude.readCode(Data(#"{"is_error":true,"result":"Not logged in"}"#.utf8)) }
+    #expect(throws: (any Error).self) { try Claude.readCode(Data()) }
+
+    var calls = 0
+    func ask(on: Bool, found: Bool = true) -> [String: Any] {
+        var c = Config()
+        c.claudePlan = on
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+        let log = Log(dir: dir.appendingPathComponent("log"))
+        let brain = Brain(config: c)
+        brain.send = { _ in (try? JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": #"{"actions":[{"do":"hand_off","why":"too hard"}],"say":"","done":true}"#]]]]), 200, nil) }
+        brain.viaCode = { _, user, model, _ in
+            calls += 1
+            #expect(model == "sonnet" && user.contains("book the flight"))
+            return (#"{"actions":[],"say":"All done.","done":true}"#, 1342, 79)
+        }
+        let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+        pilot.apiKey = { nil }
+        pilot.codeFound = { found }
+        pilot.history = History(file: dir.appendingPathComponent("history.jsonl"))
+        let r = pilot.handle("book the flight")
+        if on, found {
+            #expect(pilot.history?.recent().first?["by"] as? String == "Claude, on your plan" && pilot.history?.recent().first?["usd"] == nil)  // a plan has no price per call
+            #expect(pilot.log.today().contains { $0["do"] as? String == "claude_plan" && $0["in"] as? Int == 1342 })
+        }
+        return r
+    }
+    #expect(ask(on: true)["say"] as? String == "All done." && calls == 1)
+    #expect(ask(on: false)["status"] as? String == "error" && calls == 1)  // switched off: nothing leaves this Mac
+    #expect(ask(on: true, found: false)["status"] as? String == "error" && calls == 1)
+}
+
+@Test func stopWhileThinkingDropsTheAnswerAndHeardWordsAreNeverAskedAbout() throws {
+    let c = Config()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+    let log = Log(dir: dir.appendingPathComponent("log"))
+    let brain = Brain(config: c)
+    var pilot: Pilot!
+    var reply = #"{"actions":[],"say":"Three facts about the moon.","done":true}"#, stopNow = true
+    brain.send = { _ in
+        if stopNow { pilot.cancel() }  // the person pressed stop while the model was still thinking
+        return (try? JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reply]]]]), 200, nil)
+    }
+    pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+    var shown: [String] = []
+    pilot.onState = { _, text in shown.append(text) }
+    var r = pilot.handle("tell me three facts about the moon")
+    #expect(r["status"] as? String == "cancelled" && r["say"] as? String == "" && !shown.contains("Three facts about the moon."))
+    stopNow = false
+    r = pilot.handle("tell me three facts about the moon")  // the next request starts clean
+    #expect(r["say"] as? String == "Three facts about the moon.")
+
+    // words the microphone overheard, with no talk before them: a plan that only asks a question means they were not for Glide
+    reply = #"{"actions":[{"do":"ask_user","question":"Which settings do you mean?"}],"say":"","done":false}"#
+    let screen: [String: Any] = ["app": "Notes", "elements": []]
+    #expect(try brain.plan(request: "then you go to privacy", screen: screen, heard: true).actions.first?["do"] as? String == "ignore")
+    #expect(try brain.plan(request: "then you go to privacy", screen: screen).actions.first?["do"] as? String == "ask_user")
+    #expect(try brain.plan(request: "the second one", screen: screen, talk: ["User: open the report", "You: Which report?"], heard: true).actions.first?["do"] as? String == "ask_user")
+}
+
 @Test func aShortcutNeedsARealModifier() {
     let layout: [String: CGKeyCode] = ["7": 26]
     #expect(Keys.hotkey("option+7", layout: layout).map { [$0.code, $0.modifiers] } == [26, 0x800])
@@ -77,16 +200,21 @@ import Testing
 @Test func levelsPickTheStrictestMatch() {
     let c = Config()
     #expect(c.level(app: "Terminal", host: nil) == "blocked")
-    #expect(c.level(app: "Google Chrome", host: "sellercentral.amazon.in") == "ask")
+    #expect(c.level(app: "Google Chrome", host: "sellercentral.amazon.in") == "normal" && c.level(app: "System Settings", host: nil) == "normal")
     #expect(c.level(app: "Google Chrome", host: "www.paypal.com") == "look")
     #expect(c.level(app: "Google Chrome", host: "www.amazon.in") == "normal")
     #expect(c.level(app: "Notes", host: nil) == "normal")
 }
 
 @Test func judgeAppliesAppLevels() {
-    let c = Config()
+    var c = Config()
+    c.levels["sellercentral.amazon"] = "ask"  // a limit the person put back
     let send: [String: Any] = ["do": "click", "id": "e1"]
     #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Google Chrome", host: "sellercentral.amazon.in", config: c) != .allow)
+    // System Settings is open, but for the Mac's own protections
+    #expect(Agent.judge(send, element: ("checkbox", "Dark Mode", false), focusedRole: nil, app: "System Settings", host: nil, config: c) == .allow)
+    #expect(Agent.judge(send, element: ("button", "Turn Off Firewall", false), focusedRole: nil, app: "System Settings", host: nil, config: c) != .allow)
+    #expect(Agent.judge(send, element: ("button", "Firewall rules", false), focusedRole: nil, app: "Notes", host: nil, config: c) == .allow)
     #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Google Chrome", host: "www.paypal.com", config: c) == .deny("www.paypal.com is view-only in Glide's settings"))
     #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Notes", host: nil, config: c) == .allow)
     #expect(Agent.judge(["do": "type", "id": "e1", "text": "x"], element: ("textfield", "Password", true), focusedRole: nil, app: "Notes", host: nil, config: c) == .deny("Glide never types into password fields."))
@@ -113,7 +241,9 @@ import Testing
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-\(UUID())")
     defer { try? FileManager.default.removeItem(at: dir) }
     var asked: [Ask] = []
-    let agent = Agent(config: Config(), log: Log(dir: dir)) { asked.append($0); return false }
+    var careful = Config()
+    careful.askBeforeLinks = true  // off unless the person turns it on
+    let agent = Agent(config: careful, log: Log(dir: dir)) { asked.append($0); return false }
     agent.idle = { .infinity }
 
     var r = agent.run([["do": "open_url", "url": "file:///etc/passwd"], ["do": "ask_user", "question": "never reached"]])
@@ -210,6 +340,8 @@ import Testing
 
     c = Config()
     let link: [String: Any] = ["do": "open_url", "url": "https://speed-search.example.org/x"]
+    #expect(judge(link, nil, c, app: nil) == .allow)  // the one switch that starts off: a website opens without a question
+    c.askBeforeLinks = true
     #expect(judge(link, nil, c, app: nil) != .allow)
     c.askBeforeLinks = false
     #expect(judge(link, nil, c, app: nil) == .allow)
@@ -392,8 +524,9 @@ import Testing
     func sound(_ seconds: Double, _ loudness: Float) -> [Float] {
         (0..<Int(seconds * rate)).map { loudness * sin(Float($0) * 0.3) }
     }
-    func clips(_ samples: [Float]) -> [[Float]] {
+    func clips(_ samples: [Float], patience: Double = 0.7) -> [[Float]] {
         var cut = Utterances(), out: [[Float]] = []
+        cut.patience = patience
         for start in stride(from: 0, to: samples.count, by: 1024) {
             if let clip = cut.feed(Array(samples[start..<min(start + 1024, samples.count)]), rate: rate) { out.append(clip) }
         }
@@ -406,7 +539,11 @@ import Testing
     #expect(clips(hush + sound(1, 0.2) + hush + sound(0.6, 0.2) + hush).count == 2)
     #expect(clips(hush + sound(0.1, 0.5) + hush).isEmpty)  // a click
     #expect(clips(hush + hush).isEmpty)
-    #expect(clips(hush + sound(40, 0.2)).count == 2)  // nobody pauses: cut at 15 seconds so it never grows without end
+    #expect(clips(hush + sound(65, 0.2)).count == 2)  // nobody pauses: cut at 30 seconds so it never grows without end
+    // the pause that ends it is as long as the listener says: short after a finished sentence, longer mid-thought
+    let gap = sound(0.7, 0.001)  // blocks are 64 ms, so a pause is measured a block or so short
+    #expect(clips(hush + sound(1, 0.2) + gap + sound(1, 0.2) + hush, patience: 0.45).count == 2)
+    #expect(clips(hush + sound(1, 0.2) + gap + sound(1, 0.2) + hush, patience: 1.0).count == 1)
 }
 
 @Test func theNameCountsAsItSounds() {
@@ -443,7 +580,8 @@ import Testing
 }
 
 @Test func tiledPagesAreJudgedOneByOne() {
-    let c = Config()
+    var c = Config()
+    c.askBeforeLinks = true
     func judge(_ urls: String) -> Verdict {
         Agent.judge(["do": "open_tiled", "urls": urls], element: nil, focusedRole: nil, app: nil, host: nil, config: c)
     }
@@ -467,7 +605,13 @@ import Testing
     let apps = ["Google Chrome", "Notes", "Calculator", "Microsoft Word"]
     func go(_ s: String) -> String? { Pilot.instant(s, apps: apps).map { ($0["name"] ?? $0["url"]) as? String ?? "" } }
     #expect(go("Open Chrome") == "Google Chrome")
-    #expect(go("hey, can you open the calculator app please") == nil)  // a comma after "hey" is not this simple; the model takes it
+    // the ways a spoken request begins are peeled off, however many there are
+    #expect(go("hey, can you open the calculator app please") == "Calculator")
+    #expect(go("I will open Calculator") == "Calculator" && go("Okay, so I want you to just open up Chrome.") == "Google Chrome")
+    // a site as it is said, and as a speech model writes it
+    #expect(go("Hey, I want you to open up Amazon Merchant Assistant.com.") == "https://amazonmerchantassistant.com")
+    #expect(go("go to amazon helper demo dot com") == "https://amazonhelperdemo.com")
+    #expect(go("open my report from the meeting") == nil && go("So what is this?") == nil)
     #expect(go("can you open the calculator app please") == "Calculator")
     #expect(go("go to github.com") == "https://github.com" && go("go to Chrome") == "Google Chrome")
     // a name that is a Mac app and a web service: "open" means the app, "go to" is left to the model, which sees what is in front
@@ -511,7 +655,8 @@ import Testing
     let kinds = Set((items?["anyOf"] as? [[String: Any]] ?? []).compactMap { ((($0["properties"] as? [String: Any])?["do"] as? [String: Any])?["enum"] as? [String])?.first })
     let acts = ["click", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
     // these do not: they open something else, or nothing (point only draws on Glide's own overlay, and a blocked app has no element to point at)
-    let free = ["open_url", "open_tiled", "open_app", "point", "note", "wait_for", "ask_user", "hand_off"]
+    // (circle draws on the overlay as point does; ignore does nothing at all)
+    let free = ["open_url", "open_tiled", "open_app", "point", "circle", "ignore", "note", "wait_for", "ask_user", "hand_off"]
     #expect(kinds == Set(acts + free))
     for kind in acts {
         var a: [String: Any] = ["do": kind, "id": "e1", "text": "x", "keys": "a", "to": "close"]

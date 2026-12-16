@@ -312,6 +312,21 @@ func around(_ r: CGRect, _ w: CGFloat, _ h: CGFloat) -> CGRect {
     r.mark()
     reduced.append(("finish 0.3s", r.shot(0.3, top, scale: 0.7)))
     sheet("reduce-motion", reduced, columns: 3, width: 460)
+
+    // 7. the large size: an answer drawn 1.6 times larger and in red, popping in, and a circle drawn round Export
+    f.wait(1)
+    f.stage.reset()
+    f.stage.setSize(1.6)
+    f.stage.ink = NSColor(srgbRed: 1, green: 0.27, blue: 0.23, alpha: 1)
+    f.stage.set(question: "Can you hear me?", animated: false)
+    f.stage.set(text: "Yes, I can hear you. What would you like done?", animated: false)
+    f.stage.apply(.acting, activate: true, reduce: false)
+    f.stage.annotate(Desk.export, label: "", seconds: 4, reduce: false)
+    f.mark()
+    let big = CGRect(x: Film.size.width / 2 - 500, y: Film.size.height - 240, width: 1000, height: 240)
+    v = f.takes([("p", [0.02, 0.1, 0.2, 0.6], big, 1), ("c", [0.15, 0.35, 0.6, 2.5], around(Desk.export, 520, 300), 1.5)])
+    sheet("large", v["p"]!, columns: 2, width: 1000)
+    sheet("circle", v["c"]!, columns: 2, width: 480)
 }
 
 /// The overlay's maths, checked without drawing: run with `tools/hud.sh test`.

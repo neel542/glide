@@ -11,8 +11,8 @@ public struct Config: Codable {
     public var askBeforeSecrets = true
     /// Never type into password fields.
     public var blockPasswordFields = true
-    /// Pause before opening a link to a site nobody named.
-    public var askBeforeLinks = true
+    /// Pause before opening a link to a site nobody named. The one switch that starts off: a website opens without a question (Neel, 16 Dec 2026).
+    public var askBeforeLinks = false
     /// Respect the per-app levels below (ask, look, blocked).
     public var appLimits = true
     /// Stop the moment the person uses the mouse or keyboard.
@@ -23,6 +23,12 @@ public struct Config: Codable {
     /// Keep the microphone open and act when a request starts with the name below. Off until the person turns it on.
     public var wake = false
     public var wakeName = "Jarvis"
+    /// How large the overlay is drawn: small, medium, large or huge.
+    public var overlaySize = "large"
+    /// In a listening session, leave alone what the microphone hears that was not said to Glide: a video, a call, a stray word.
+    public var skipOthers = true
+    /// The speech model. "english" hears English only, so no word of another language is mixed in; "many" hears 25 European languages.
+    public var speech = "english"
     /// The two keys that call Glide from any app: it listens and its type bar opens. Written as Glide's own key steps are.
     public var shortcut = "option+7"
     public var localURL = "http://localhost:1234"
@@ -30,6 +36,9 @@ public struct Config: Codable {
     public var grounderModel = "holo-3.1-0.8b"
     /// The model your own Claude API key is used with, when you gave Glide one.
     public var claudeModel = "claude-opus-5-5"
+    /// Claude through the Claude Code command already signed in on this Mac: the person's own plan, no API key. Off until they switch it on.
+    public var claudePlan = false
+    public var planModel = "sonnet"  // the name Claude Code takes: sonnet, haiku or opus
     /// Short tips per app, added to the planner's prompt when that app is in front.
     public var notes = [
         "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab, cmd+shift+t reopen tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
@@ -53,9 +62,11 @@ public struct Config: Codable {
         "x.com", "instagram.com", "facebook.com", "claude.ai", "chatgpt.com", "notion.so", "slack.com",
     ]
     /// App name or site to a level. ask: confirm every action. look: read only. blocked: not even read.
+    // System Settings and Seller Central had limits here until 16 Dec 2026, when Neel asked for fewer. What is left is where one wrong step
+    // cannot be taken back: apps that run what is typed into them, password stores and banks.
     public var levels = [
         "Terminal": "blocked", "iTerm2": "blocked", "Passwords": "blocked", "1Password": "blocked", "Keychain Access": "blocked",
-        "System Settings": "look", "sellercentral.amazon": "ask", "paypal.com": "look", "hdfcbank.com": "look",
+        "paypal.com": "look", "hdfcbank.com": "look",
         "icicibank.com": "look", "onlinesbi.sbi": "look", "axisbank.com": "look", "kotak.com": "look",
     ]
 

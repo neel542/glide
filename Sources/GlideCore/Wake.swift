@@ -1,14 +1,16 @@
 import Foundation
 
 /// Cuts a live microphone stream into the separate things people say, by loudness alone.
-/// Speech starts when a block is clearly louder than the room, and ends after 0.7 s of quiet.
+/// Speech starts when a block is clearly louder than the room, and ends after `patience` seconds of quiet.
 // shortcut: a loudness gate, so steady music or a TV keeps it "speaking" and the name is missed; use FluidAudio's voice detector if real rooms need it
 public struct Utterances {
     public private(set) var room: Float = 0.003  // how loud the room is with nobody talking (RMS), learned as it goes
     public private(set) var level: Float = 0  // how loud the last block was
     private var clip: [Float] = []
     private var lead: [Float] = []  // the last 0.3 s of quiet, so the first syllable is not cut off
-    private var quiet = 0.0
+    public private(set) var quiet = 0.0  // seconds since the last sound of the thing being said
+    /// How long a pause ends the thing being said. Whoever reads the words so far shortens it after a finished sentence and lengthens it mid-thought.
+    public var patience = 0.7
     private var speaking = false
 
     public init() {}
@@ -34,9 +36,10 @@ public struct Utterances {
         clip += block
         quiet = loud ? 0 : quiet + Double(block.count) / rate
         let seconds = Double(clip.count) / rate
-        guard quiet >= 0.7 || seconds >= 15 else { return nil }
+        guard quiet >= patience || seconds >= 30 else { return nil }
         defer {
             speaking = false
+            quiet = 0
             clip = []
             lead = []
         }
@@ -55,18 +58,59 @@ public enum Sentences {
     /// The words said after second `after`, as text.
     public static func text(_ words: [Word], after: Double) -> String { fresh(words, after).map { $0.text }.joined(separator: " ") }
 
-    /// The sentences after second `after` that are finished and already followed by more words, each with the second it ended.
-    /// The last sentence is never among them: while the person is still speaking it may yet grow.
-    public static func ready(_ words: [Word], after: Double) -> [(text: String, end: Double)] {
-        var out: [(text: String, end: Double)] = [], open: [String] = []
+    /// Words that begin a new step. After "and", one of them shows that the step before it is finished.
+    static let verbs: Set<String> = ["open", "go", "search", "type", "click", "play", "close", "scroll", "write", "find", "show", "make", "take", "tell", "send",
+                                     "create", "google", "switch", "launch", "start", "press", "select", "check", "read", "look", "put", "save", "copy", "paste",
+                                     "move", "minimize", "hide", "pause", "stop"]
+
+    /// The steps after second `after` that are finished and already followed by more words, each with the second it ended.
+    /// `whole`: it ended as a sentence. Otherwise it ended at "then", "and then", "after that" or "and" before a new step
+    /// ("open Calculator and type..."), and `end` is past those joining words.
+    /// The last step is never among them: while the person is still speaking it may yet grow.
+    public static func ready(_ words: [Word], after: Double) -> [(text: String, end: Double, whole: Bool)] {
+        var out: [(text: String, end: Double, whole: Bool)] = [], open: [String] = []
         let fresh = fresh(words, after)
-        for (i, w) in fresh.enumerated() {
-            open.append(w.text)
-            guard let last = w.text.last, ".?!".contains(last), i < fresh.count - 1 else { continue }
-            out.append((open.joined(separator: " "), w.end))
-            open = []
+        func bare(_ i: Int) -> String { i < fresh.count ? fresh[i].text.lowercased().trimmingCharacters(in: .punctuationCharacters) : "" }
+        var i = 0
+        while i < fresh.count {
+            open.append(fresh[i].text)
+            var joiners = 0  // joining words after this one that end the step, when a word follows them
+            if bare(i + 1) == "then" { joiners = 1 }
+            else if bare(i + 1) == "and", bare(i + 2) == "then" { joiners = 2 }
+            else if bare(i + 1) == "after", bare(i + 2) == "that" { joiners = 2 }
+            else if bare(i + 1) == "and", verbs.contains(bare(i + 2)) { joiners = 1 }
+            if let last = fresh[i].text.last, ".?!".contains(last), i < fresh.count - 1 {
+                out.append((open.joined(separator: " "), fresh[i].end, true))
+                open = []
+            } else if joiners > 0, i + joiners + 1 < fresh.count {
+                out.append((open.joined(separator: " "), fresh[i + joiners].end, false))
+                open = []
+                i += joiners
+            }
+            i += 1
         }
         return out
+    }
+
+    private static let dangling: Set<String> = ["and", "then", "to", "the", "a", "an", "for", "with", "on", "in", "of", "or", "but", "so", "my", "your", "that",
+                                                "which", "from", "at", "by", "into", "also", "is", "are", "um", "uh"]
+
+    /// False when the speech model left the words open: no full stop, or a last word that leads on ("A merchant, not Amazon merchant and").
+    /// True proves little: the model closes most clips with a full stop, even one cut mid-sentence.
+    public static func finished(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = t.last, ".?!".contains(last) else { return false }
+        let word = t.split(separator: " ").last.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+        return !dangling.contains(word)
+    }
+
+    private static let fillers: Set<String> = ["ok", "okay", "mm", "mhm", "hmm", "hm", "uh", "um", "yeah", "yep", "oh", "ah", "huh", "right", "so", "well",
+                                               "alright", "h", "and", "the", "a", "i"]
+
+    /// One or two words that ask for nothing ("Okay.", "Mm-hmm."). Not worth a model's time, unless they answer a question.
+    public static func filler(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        return words.count <= 2 && words.allSatisfy { fillers.contains($0) }
     }
 }
 

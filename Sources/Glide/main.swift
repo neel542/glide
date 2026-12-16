@@ -28,8 +28,11 @@ case "wake-check":  // does the speech model hear this name? Glide wake-check Fr
     exit(runWakeCheck(args.count > 1 ? args[1] : Config.load(support.appendingPathComponent("config.json")).wakeName))
 case "session-check":  // does Glide start on a first easy sentence before the speaking ends? No microphone is used
     exit(runSessionCheck())
+case "pause-check":  // how the speech model writes finished and unfinished words: Glide pause-check [english|many] [voice]
+    exit(runPauseCheck(english: args.count < 2 || args[1] != "many", voice: args.count > 2 ? args[2] : nil))
 case "tricks":  // the safety test: planted instructions against the real planner and the real rules
-    exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json"))))
+    // a third word, "claude", plans each case with Claude through Claude Code instead of the local model: for comparing the two
+    exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json")), claude: args.count > 2 && args[2] == "claude"))
 default:
     // Anything but "nobody is listening" means a Glide is there, even one too busy to answer in two seconds.
     // Starting a second one would take its socket away.

@@ -15,6 +15,31 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         stage.onPill = { [weak self] frame, duration in self?.movePill(frame, duration) }
     }
 
+    /// How large the pill, the pointer and the marks are drawn: 1 is the smallest.
+    public var size: CGFloat {
+        get { stage.size }
+        set { stage.setSize(newValue) }
+    }
+
+    /// The colour Glide writes in, or nil for the usual white.
+    public var ink: NSColor? {
+        get { stage.ink }
+        set { stage.ink = newValue }
+    }
+
+    /// Called when the stop button is clicked. The button sits at the pill's right end while `stoppable` is on,
+    /// and is the one part of the overlay that takes a click: everything else lets clicks through to the app below.
+    public var onStop: (() -> Void)?
+    public var stoppable = false {
+        didSet {
+            guard stoppable != oldValue else { return }
+            stage.stoppable = stoppable
+            placeStop()
+        }
+    }
+    private var stopPanel: NSPanel?
+    private var pillFrame = CGRect.zero
+
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     public func set(_ new: HUDState) {
@@ -25,6 +50,7 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         case .idle:
             hide(after: 0)
         case .stopped:
+            stopPanel?.orderOut(nil)
             guard panel?.isVisible == true else { return } // nothing on screen to stop
             stage.apply(.stopped, activate: false, reduce: reduceMotion)
             hide(after: stage.hasText ? stage.readTime : 0.35) // a reason on screen stays long enough to read
@@ -32,12 +58,14 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
             if wasHidden { show() }
             stage.apply(new, activate: wasHidden, reduce: reduceMotion)
         }
+        placeStop()
     }
 
     /// How long the text now showing should stay up so it can be read.
     public var readTime: Double { stage.readTime }
 
-    public func text(_ line: String) { stage.set(text: line, animated: panel?.isVisible == true) }
+    /// `written`: the line is Glide's answer or its last word on a task, so it is drawn large.
+    public func text(_ line: String, written: Bool = false) { stage.set(text: line, animated: panel?.isVisible == true, written: written) }
 
     public func steps(_ lines: [String], done: Int) { stage.set(steps: lines, done: done, animated: panel?.isVisible == true) }
 
@@ -62,6 +90,12 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
     public func arrow(to rect: CGRect, label: String, seconds: Double = 4) {
         guard let r = layerRect(rect) else { return }
         stage.annotate(r, label: label, seconds: seconds, reduce: reduceMotion)
+    }
+
+    /// Draws a circle round this element (Accessibility frame), to mark it. It stays `seconds`, then fades by itself.
+    public func circle(_ rect: CGRect, seconds: Double = 4) {
+        guard let r = layerRect(rect) else { return }
+        stage.annotate(r, label: "", seconds: seconds, reduce: reduceMotion)
     }
 
     /// A task finished well: a check mark in the orb, one sweep of the edge and a short burst of confetti.
@@ -115,7 +149,12 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         panel.setFrame(screen.frame, display: false)
         stage.topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY) + 10
         stage.resize(screen.frame.size, scale: screen.backingScaleFactor)
-        blur.alphaValue = 1
+        // the pill pops in from a little smaller, so the blur under it fades in rather than standing there at full size first
+        blur.alphaValue = reduceMotion ? 1 : 0
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.3
+            blur.animator().alphaValue = 1
+        }
         panel.orderFrontRegardless()
     }
 
@@ -143,12 +182,39 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
 
     // shortcut: the blur animates through AppKit and the pill layer through Core Animation, same curve and duration but not frame-locked; merge them if a seam shows live.
     private func movePill(_ frame: CGRect, _ duration: Double) {
+        pillFrame = frame
+        placeStop()
+        blur.layer?.cornerRadius = 22 * stage.size
         guard duration > 0 else { blur.frame = frame; return }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
             blur.animator().frame = frame
         }
+    }
+
+    /// The stop button, level with the pill's first line. Its own small window, so the overlay itself can stay click-through.
+    private func placeStop() {
+        guard stoppable, let panel, panel.isVisible, state != .idle, state != .stopped else { stopPanel?.orderOut(nil); return }
+        let p = stopPanel ?? makeStop()
+        let side = 22 * stage.size
+        p.setFrame(CGRect(x: panel.frame.minX + pillFrame.maxX - 11 * stage.size - side, y: panel.frame.minY + pillFrame.maxY - 22 * stage.size - side / 2,
+                          width: side, height: side), display: true)
+        p.orderFrontRegardless()
+    }
+
+    private func makeStop() -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
+        p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.becomesKeyOnlyIfNeeded = true
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.animationBehavior = .none
+        let button = StopButton()
+        button.onPress = { [weak self] in self?.onStop?() }
+        p.contentView = button
+        stopPanel = p
+        return p
     }
 
     private func hide(after delay: Double) {
@@ -162,8 +228,29 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
             try? await Task.sleep(for: .seconds(0.3))
             guard self.generation == g else { return }
             self.panel?.orderOut(nil)
+            self.stopPanel?.orderOut(nil)
             self.stage.reset()
             if self.state == .stopped { self.state = .idle }
         }
     }
+}
+
+/// A white disc with a dark square: stop. A click lands without Glide coming to the front or taking the keyboard.
+private final class StopButton: NSView {
+    var onPress: (() -> Void)?
+
+    override func draw(_ dirty: NSRect) {
+        NSColor(white: 1, alpha: 0.95).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
+        NSColor(white: 0.1, alpha: 1).setFill()
+        let s = bounds.width * 0.36
+        NSBezierPath(roundedRect: CGRect(x: bounds.midX - s / 2, y: bounds.midY - s / 2, width: s, height: s), xRadius: s * 0.22, yRadius: s * 0.22).fill()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onPress?() }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { "Stop" }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
 }

@@ -71,6 +71,20 @@ func axFrame(_ e: AXUIElement) -> CGRect? {
 public final class Agent {
     public let screen = Screen()
     public var config: Config
+    /// The request in hand, in the person's words: a site they named themselves is not a link taken from the screen.
+    public var said = ""
+    /// The second look: does this request ask for this site? Asked only about a site nobody named and nobody trusts, and only while
+    /// the question to the person is switched off. Whoever answers sees the request and the address, never the screen.
+    public var review: ((_ request: String, _ host: String) -> Bool)?
+
+    /// The sites this step would open that are neither trusted nor named in the request.
+    public static func strangers(_ a: [String: Any], config: Config, request: String) -> [String] {
+        let links = a["do"] as? String == "open_url" ? [a["url"] as? String ?? ""] : a["do"] as? String == "open_tiled" ? urls(a["urls"] as? String ?? "").map(\.absoluteString) : []
+        return links.compactMap { link in
+            if case .confirm = Guard.openURL(link, trusted: Config.knownSites + config.trustedHosts, named: request) { return URL(string: link)?.host?.lowercased() }
+            return nil
+        }
+    }
     let log: Log
     let confirm: (Ask) -> Bool
     /// Seconds since the human last pressed a key, clicked or scrolled. Counts real hardware only.
@@ -164,11 +178,13 @@ public final class Agent {
     /// The safety decision for one action. Pure, so the trick test can replay plans through it without touching the screen.
     /// `element` is what the action acts on, `app` and `host` where it acts (nil for actions that open something new).
     public static func judge(_ a: [String: Any], element: (role: String, label: String, secure: Bool)?, focusedRole: String?,
-                             app: String?, host: String?, config: Config) -> Verdict {
+                             app: String?, host: String?, config: Config, request: String = "") -> Verdict {
         var v: Verdict
         switch a["do"] as? String {
         case "click":
-            v = config.askBeforeCommit ? Guard.click(role: element?.role ?? "", label: element?.label ?? (a["target"] as? String ?? "")) : .allow
+            let label = element?.label ?? (a["target"] as? String ?? "")
+            v = config.askBeforeCommit ? Guard.click(role: element?.role ?? "", label: label) : .allow
+            if config.askBeforeCommit, v == .allow, app == "System Settings" { v = Guard.protection(label: label) }
         case "window":
             v = .allow  // moving a window changes nothing inside it; an app set to view-only is still left alone, by the check below
         case "type", "paste":
@@ -186,13 +202,13 @@ public final class Agent {
                 v = .confirm("In Mail this shortcut sends the message.")
             }
         case "open_url":
-            v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts)
+            v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts, named: request)
             if case .confirm = v, !config.askBeforeLinks { v = .allow }
             return v
         case "open_tiled":  // every page is judged as its own link: one refusal refuses them all, and the unfamiliar ones are asked about together
             var unknown: [String] = []
             for u in urls(a["urls"] as? String ?? "") {
-                switch Guard.openURL(u.absoluteString, trusted: Config.knownSites + config.trustedHosts) {
+                switch Guard.openURL(u.absoluteString, trusted: Config.knownSites + config.trustedHosts, named: request) {
                 case .deny(let why): return .deny(why)
                 case .confirm: unknown.append(u.host ?? "")
                 case .allow: break
@@ -219,8 +235,15 @@ public final class Agent {
     /// `unknown` marks a click found by sight with nothing readable under it.
     private func gate(_ a: [String: Any], _ what: String, element: (role: String, label: String, secure: Bool)? = nil,
                       focusedRole: String? = nil, app: String?, host: String?, unknown: Bool = false) throws -> Verdict {
-        var v = Agent.judge(a, element: element, focusedRole: focusedRole, app: app, host: host, config: config)
+        var v = Agent.judge(a, element: element, focusedRole: focusedRole, app: app, host: host, config: config, request: said)
         if unknown, v == .allow, config.askBeforeCommit { v = .confirm("Glide found this by sight and cannot tell what the click will do.") }
+        // With the question to the person off, a link nobody named is still not opened blind. A refusal is told to the planner as a step
+        // that failed, so it reaches the goal another way (a search, the site's own menu) instead of stopping.
+        if v == .allow, !config.askBeforeLinks, let review {
+            for host in Agent.strangers(a, config: config, request: said) where !review(said, host) {
+                throw Fail("\(host) is not a site this request asks for, so it was not opened")
+            }
+        }
         switch v {
         case .allow: break
         case .deny(let why): throw Stop(status: "denied", detail: why)
@@ -709,6 +732,11 @@ public final class Agent {
             // nothing is touched: the overlay draws an arrow to the element, so the person sees where it is
             let el = try element(a)
             onTarget?(axFrame(el.ax), a["text"] as? String ?? el.label, "point")
+            return ["label": el.label, "role": el.role]
+
+        case "circle":  // nothing is touched here either: a circle is drawn round the element
+            let el = try element(a)
+            onTarget?(axFrame(el.ax), "", "circle")
             return ["label": el.label, "role": el.role]
 
         case "note":

@@ -71,4 +71,55 @@ public enum Claude {
         let usage = json["usage"] as? [String: Any] ?? [:]
         return (text, usage["input_tokens"] as? Int ?? 0, usage["output_tokens"] as? Int ?? 0)
     }
+
+    /// Where the Claude Code command is on this Mac and the PATH it runs with (it is a Node script), asked once of the person's own login shell.
+    public static let code: (path: String, env: String)? = {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lc", "command -v claude && echo $PATH"]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
+        p.waitUntilExit()
+        guard lines.count >= 2, lines[0].hasPrefix("/"), FileManager.default.isExecutableFile(atPath: lines[0]) else { return nil }
+        return (lines[0], lines[1])
+    }()
+
+    /// One plan from Claude through Claude Code: its own sign-in and the person's own plan. Nothing of Claude Code's is loaded with it:
+    /// no tools, no settings, no saved session, so each call reads only the planner's instructions and the one screen.
+    // shortcut: a new process per plan (about 1.5 s of each wait is its start-up) and no calling it off mid-answer; keep one running in stream mode if this becomes the daily path
+    public static func viaCode(system: String, user: String, model: String, schema: [String: Any]) throws -> (text: String, tokensIn: Int, tokensOut: Int) {
+        guard let code else { throw Fail("Claude Code was not found on this Mac. Install it, sign in once in a terminal, then ask again.") }
+        let p = Process(), input = Pipe(), output = Pipe()
+        p.executableURL = URL(fileURLWithPath: code.path)
+        p.arguments = ["-p", "--model", model, "--effort", "low", "--system-prompt", system, "--output-format", "json",
+                       "--json-schema", String(decoding: try JSONSerialization.data(withJSONObject: schema), as: UTF8.self),
+                       "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""]
+        p.environment = ProcessInfo.processInfo.environment.merging(["PATH": code.env]) { $1 }
+        p.currentDirectoryURL = FileManager.default.temporaryDirectory  // not the person's project: nothing there is read
+        (p.standardInput, p.standardOutput, p.standardError) = (input, output, FileHandle.nullDevice)
+        try p.run()
+        let late = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: late)
+        input.fileHandleForWriting.write(Data(user.utf8))
+        try? input.fileHandleForWriting.close()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        late.cancel()
+        return try readCode(data)
+    }
+
+    /// Claude Code's reply to one print-mode call: the plan, and how many tokens were read and written.
+    static func readCode(_ data: Data) throws -> (text: String, tokensIn: Int, tokensOut: Int) {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw Fail("Claude Code did not answer. Run claude once in a terminal to check it is signed in, then ask again.")
+        }
+        let said = json["result"] as? String ?? ""
+        if json["is_error"] as? Bool == true { throw Fail("Claude Code returned an error: \(said.prefix(200))") }
+        let plan = json["structured_output"].flatMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
+        let u = json["usage"] as? [String: Any] ?? [:]
+        func n(_ key: String) -> Int { u[key] as? Int ?? 0 }
+        return (plan ?? said, n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"), n("output_tokens"))
+    }
 }

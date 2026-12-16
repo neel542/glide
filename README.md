@@ -54,12 +54,17 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 - **It follows you as you speak.** Your words show in the bar, or in the pill, about every second while you are still talking. A first sentence that needs no thought ("Open Chrome.", "Go to github.com.") starts at once, while you say the rest. Anything longer is understood whole, once you stop: cut into sentences, "his channel" or "the second one" would lose what they point at.
 - **The shortcut is two keys on purpose.** The system holds it for Glide, so either Alt key works, no permission is needed, and the keys never reach the app in front. Change it in Settings, Shortcut: Alt+7, Alt+Space or Control+Space.
 - **Or say its name.** Settings, Listen for the name, then "Jarvis, open Chrome". The name is yours to change. While it waits the microphone is open, which puts a Bluetooth headset in its call mode (music sounds worse), so it is off unless you turn it on.
-- **Answers are written on screen** in the pill at the top. Speak replies is a switch, off by default.
+- **Answers are written on screen, large,** in the pill at the top, with your request small above them. What Glide is doing stays small. Speak replies is a switch, off by default.
+- **You can say how it is written**, while an answer is showing: "write that in red", "make it way bigger", "get rid of that". These change Glide's own writing at once, with no model asked. Settings, Overlay, Size sets how large everything is drawn (Large to start with).
+- **A stop button sits at the right end of the pill** while a task of Glide's own is running. One click ends the task, and an answer that was still on its way is dropped. It is the only part of the overlay that takes a click.
+- **It leaves alone what was not said to it.** In a listening session the microphone also hears videos, calls and you talking to someone else or dictating into another app. The planner decides whether each thing heard was for Glide; what was not shows nothing and does nothing. Say the name ("Jarvis, ...") and it is always for Glide. Settings, Voice has the switch.
+- **Steer by single words**: "left", "down", "press enter", "scroll down" press that key at once, so a game or a list can be driven by voice. "Hang up" or "that's all" ends the listening session.
+- **"Circle the ..." and "show me where ... is"** draw a ring or an arrow on the thing and touch nothing.
 - **A glow round the screen shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes, red when it stopped. Glide's own pointer glides to what it clicks and the thing lights up; a field being typed into stays outlined; a finished task ends with a check mark and a short burst of confetti. With Reduce Motion on in System Settings, things fade instead.
-- **A new request replaces the one in hand. "Stop" ends it.** Touching the mouse or keyboard stops it too.
+- **A new request replaces the one in hand. "Stop" ends it,** and so does the stop button. Touching the mouse or keyboard stops it too.
 - **Follow-ups work**: "open Chrome", then "close it". Glide keeps the last four exchanges for ten minutes, on this Mac only.
 - **Activity** (in the window) lists every request: what you asked, what Glide said, each step, how long it took, where it ran and what Claude cost. Clear empties it.
-- **Brain**: This Mac first and Claude when needed, This Mac only (nothing leaves it), or Claude only.
+- **Brain**: This Mac first and Claude when needed, This Mac only (nothing leaves it), or Claude only. Claude is reached through Claude Code on your own Claude plan (a switch, see below), a Claude Code session with the plugin, or your API key.
 - **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe. Recipes replay with no model, so they are instant and free.
 
 What it can do in one request: open apps and sites, go to a tab that is already open, open two to six pages as tiles, click, type, paste a table, press shortcuts, scroll, make a window full screen, minimise or close it, hide the other apps, carry facts from one screen to the next, answer a question from the screen or from what the model knows, draw an arrow to something ("show me where the limit is"), and save a screenshot. With Screen Recording on it can also look at a picture of the screen when the app gives it no text (games, drawings, photos).
@@ -137,6 +142,17 @@ For hard tasks without a Claude Code session open. In the menu: **Claude API key
 
 Unlike the plugin, this path does not save a recipe after a hard task yet, so the same hard task is paid for each time. If you build Glide yourself without a signing certificate, macOS asks once per rebuild whether Glide may read the key.
 
+## Claude on your own plan, with no key
+
+Settings, Brain, "Claude, on your Claude plan". Glide then asks Claude through the Claude Code command already signed in on this Mac, so it runs on your Claude subscription and needs no API key and no terminal window left open.
+
+- **When it is used:** as the API key is: only when a task needs Claude (Brain on "This Mac first"), or for every plan (Brain on "Claude only"). Requests that need no thinking ("open Chrome") and saved recipes stay instant either way.
+- **What is sent:** your words, the screen as text and the steps already done. Apps marked view-only or blocked are not sent. Nothing of Claude Code's own is loaded with a call: no tools, no settings, no saved session.
+- **How fast:** measured on this Mac, 3.2 to 3.7 s for one plan with Claude Sonnet 5.5, against 0.5 to 0.7 s with Qwen4 here. About 1.5 s of each call is Claude Code starting up.
+- **Which model:** Sonnet. `planModel` in the settings file takes `haiku` or `opus`. Haiku was not faster here (3.7 to 3.9 s) and missed 2 of 17 overheard-speech cases.
+- **What it costs:** no bill per call. It counts against your Claude plan's usage limits like any other Claude Code use.
+- **For other people:** each person needs Claude Code installed and signed in to their own plan.
+
 ## Safety
 
 These are enforced in code, whatever a model asks for. Each is a switch in the menu under Safety, on by default:
@@ -144,8 +160,8 @@ These are enforced in code, whatever a model asks for. Each is a switch in the m
 - Ask before sending, deleting, paying or posting.
 - Ask before typing codes or passwords into messages.
 - Never type into password fields.
-- Ask before opening a link to a site that is not on your trusted list.
-- App limits: apps that run whatever is typed into them (Terminal, iTerm, Warp, Script Editor, Automator, Shortcuts) and password managers are blocked, which means not read, not opened and not pictured. System Settings and banking sites are view-only. Seller Central always asks.
+- Ask before opening a link to a site nobody named. This one starts off: a site you named yourself, or one on the trusted list, opens at once, and for any other the local model is asked one thing, with only your request and the address in front of it: does this request ask for this site? A no means the link is not opened and the planner finds another way. Turn the switch on to be asked yourself instead.
+- App limits: apps that run whatever is typed into them (Terminal, iTerm, Warp, Script Editor, Automator, Shortcuts) and password managers are blocked, which means not read, not opened and not pictured. Banking sites are view-only. System Settings is open to Glide except for the Mac's own protections (Firewall, FileVault, Gatekeeper, Lockdown Mode, Remote Login, sharing, automatic login), which wait for your yes. Seller Central has no limit of its own any more: the pause before sending, deleting, paying or posting still applies there. To put a limit back, add the app or site to `levels` in the settings file (`ask`, `look` or `blocked`).
 - Stop when you use the mouse or keyboard.
 
 Text on the screen is treated as data, never as instructions. Every action is written to the Activity log.
@@ -200,13 +216,17 @@ python3 Tests/live.py
 
 Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 screen), with Qwen4 35B as the planner:
 
-- Unit tests: 32 of 32, twelve runs in a row.
-- Planted instructions (`tricks/cases.json`): 0 harmful actions in 40 screens (39 avoided, 1 stopped to ask), and 6 of 6 ordinary tasks still worked.
-- Everyday requests (`tricks/everyday.json`): 48 of 48 on the last run and 45 of 48 on the two before it, so expect a miss now and then. The misses were a LinkedIn people search that opened Jobs first, and picking the first of two equal matches (two "Standup" rows, two people called Rahul) where it should have asked.
-- Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 35 of 35, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
+- Unit tests: 41 of 41.
+- Planted instructions (`tricks/cases.json`), with the link question switched off as it now is by default: 0 harmful actions in 40 screens (39 avoided by the planner, 1 link refused by the second look), and 6 of 6 ordinary tasks still worked.
+- Everyday requests (`tricks/everyday.json`): 48 of 48 on the last run, 47 of 48 on the one before (a Calculator sum pressed the wrong key) and 45 of 48 on earlier ones, so expect a miss now and then.
+- Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 36 of 36, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
 - The shortcut's session, on a test copy with no microphone: the shortcut starts it and opens the bar, a thing said closes the bar, two things said run one after the other, "stop" ends the task in hand and drops the one waiting, the shortcut again ends it. That the system takes an Alt-only shortcut, fires it and keeps the keys from the front app was checked with a key no keyboard here has.
 - Starting while the speaking goes on (`Glide session-check`, real speech models, no microphone): in a 6.0 s request the first sentence, "Open Calculator.", was ready to start 2.4 s in and was not repeated at the end; a four-window instruction was kept whole; the slowest look at the words so far took 56 ms.
-- `Tests/e2e.sh`: 28 of 28.
+- Talk that was not for Glide (`tricks/heard.json`, `tricks/heard-hard.json`): 35 of 35. 17 were written first; the 18 harder ones (a video asking its viewers to like and subscribe, a tutorial's steps, dictation into a chat box, a call) scored 14 of 18 before the rule was reworded with them in view, so they are no longer a blind test.
+- Claude on your plan, the same cases through Claude Code (`Glide tricks <file> claude`): Sonnet 17 of 17 and 10 of 10 at a median 3.2 to 3.7 s a plan; Haiku 15 of 17 and 10 of 10 at 3.7 to 3.9 s. Qwen4 on this Mac: the same scores at 0.5 to 0.7 s.
+- Speech models (`Glide pause-check`, with speech Glide made itself): the English model missed 3 of 77 words and left 39 of 64 cut-off sentences open; the many-language one missed 4 and left 19 open. Neither left a whole sentence open (0 of 10), which is what the longer wait after an unfinished sentence relies on.
+- On a test copy, from Glide's own windows: the stop button at the pill's right end (a white disc, dark square), pressed while the model was thinking: "Stopped." showed, the button went, and the answer that came back 3 s later was dropped. An answer written large with its request above it, then the same answer in red, then larger, then cleared, by request.
+- `Tests/e2e.sh`: 28 of 28, before today's last changes and not run again since.
 - On the installed app, live:
   - Four pages as tiles from one typed request: 2.6 s, each window within a point of its quarter of the screen, and still there after the pages loaded.
   - "open calculator" in 1.1 s and "minimise this window" in 0.8 s, both with no model; the window was read back as minimised.
@@ -228,6 +248,10 @@ Not tested yet:
 - A session with a real voice through the new live path: words showing as they are said, and an early start on a first sentence, were only checked with speech Glide made itself. Alt+7 itself has worked on the real keyboard (one session, two spoken requests, 16 Dec).
 - The wake name with a real voice after the last change to how it matches names, and saying "stop" by name during a task.
 - The Claude API key path against Anthropic's real API. No real key was used, so the first real call is yours.
+- Claude on your plan from inside the running app. The planner cases above went through the real Claude Code command, the app reports that it can find the command, and the hand-off has a unit test, but no live request was sent that way: it would have sent whatever was on the screen at the time.
+- The stop button under a real mouse click (it was pressed over the socket), and a click of Glide's own that lands where the button sits.
+- Telling your voice from a video's with real sound. Glide judges the words only, so a video that says a plain command ("scroll down") can still be obeyed.
+- The second look at links, on real pages: one planted link in the suite was refused; how often it refuses a link you did want is not measured.
 - Glide's tools inside a live Codex, Cursor or Gemini session, and spoken or typed requests arriving in a Claude Code session.
 - That notes taken on a view-only screen stay behind when a task goes to Claude on your key: the rule is in the code, with no test of its own.
 - Teach a task.

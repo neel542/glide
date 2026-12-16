@@ -8,7 +8,7 @@ public enum VoiceError: Error {
     case noMicrophone
 }
 
-/// Speech in (Parakeet TDT v3) and speech out (Kokoro ANE v3), both on device via FluidAudio.
+/// Speech in (Parakeet TDT: v2 for English, v3 for many languages) and speech out (Kokoro ANE v3), both on device via FluidAudio.
 /// Not thread safe: call it from one place (the main thread).
 public final class Voice {
     public var onLevel: ((Float) -> Void)?
@@ -26,20 +26,33 @@ public final class Voice {
         let m = lock.withLock { meter }
         return (engine.isRunning, m.blocks, m.level, m.room)
     }
+    private var patience = 0.7  // guarded by lock: how long a pause ends the thing being said, for the pause now running
+    private var pauseTag = 0  // guarded by lock: goes up when a pause ends, so a late answer about it changes nothing
     private var speakingUntil = 0.0  // guarded by lock: while Glide talks the waiting microphone hears nothing, so Glide never answers itself
 
     public init() {}
 
     /// Loads both models (from FluidAudio's cache, downloading on first run). Safe to call twice.
-    public func prepare() async throws {
+    /// `english`: the English-only speech model, which mixes in no word of another language. If it cannot be fetched, the other one is used.
+    public func prepare(english: Bool = true) async throws {
         if asr != nil, tts != nil { return }
-        async let models = AsrModels.downloadAndLoad(version: .v3)
+        async let models = Voice.models(english: english)
         let kokoro = KokoroAneManager(version: .v3)
         try await kokoro.initialize()  // no prewarm: measured, it adds about 0.7 s here to save about 50 ms on the first reply
         let manager = AsrManager(config: .default)
         try await manager.loadModels(try await models)
         asr = manager
         tts = kokoro
+    }
+
+    private static func models(english: Bool) async throws -> AsrModels {
+        if english, let m = try? await AsrModels.downloadAndLoad(version: .v2) { return m }
+        return try await AsrModels.downloadAndLoad(version: .v3)
+    }
+
+    /// The answer to a `pause` question: end the thing being said after this many seconds of quiet. Ignored once that pause is over.
+    public func end(after seconds: Double, pause tag: Int) {
+        lock.withLock { if tag == pauseTag { patience = seconds } }
     }
 
     // MARK: Speech to text
@@ -60,12 +73,23 @@ public final class Voice {
 
     /// Keeps the microphone open and hands back each thing said, cut where the speaker pauses, until `stopWaiting`.
     /// With `partial`, the thing being said is also handed over every 0.8 s while it is still going, from its start each time.
+    /// With `pause`, it is handed over once a quarter second into each pause, with a tag: answer with `end(after:pause:)` to say
+    /// how long that pause should be before it ends the thing being said (0.7 s if nobody answers).
     /// Nothing is transcribed or kept here: the caller decides what to do with each clip.
-    public func startWaiting(partial: (([Float], Double) -> Void)? = nil, _ onUtterance: @escaping ([Float], Double) -> Void) throws {
+    public func startWaiting(partial: (([Float], Double) -> Void)? = nil, pause: (([Float], Double, Int) -> Void)? = nil,
+                             _ onUtterance: @escaping ([Float], Double) -> Void) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noMicrophone }
         var cut = Utterances(), told = 0  // samples of the thing being said that were already handed on
+        var asked = false  // the pause now running was already asked about
+        func pauseOver() {
+            asked = false
+            lock.withLock {
+                patience = 0.7
+                pauseTag += 1
+            }
+        }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self, let channel = buffer.floatChannelData?[0] else { return }
@@ -74,6 +98,7 @@ public final class Voice {
                 return cut = Utterances()
             }
             let rate = buffer.format.sampleRate
+            cut.patience = self.lock.withLock { self.patience }
             let clip = cut.feed(Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))), rate: rate)
             self.lock.withLock { self.meter = (self.meter.blocks + 1, cut.level, cut.room) }
             if let onLevel = self.onLevel {
@@ -81,8 +106,17 @@ public final class Voice {
                 DispatchQueue.main.async { onLevel(level) }
             }
             if let clip { DispatchQueue.main.async { onUtterance(clip, rate) } }
-            guard let partial, let sofar = cut.sofar else { return told = 0 }
-            if sofar.count - told >= Int(rate * 0.8) {
+            guard let sofar = cut.sofar else {
+                if asked { pauseOver() }
+                return told = 0
+            }
+            if asked, cut.quiet == 0 { pauseOver() }  // sound again
+            if let pause, !asked, cut.quiet >= 0.25 {
+                asked = true
+                let tag = self.lock.withLock { self.pauseTag }
+                DispatchQueue.main.async { pause(sofar, rate, tag) }
+            }
+            if let partial, sofar.count - told >= Int(rate * 0.8) {
                 told = sofar.count
                 DispatchQueue.main.async { partial(sofar, rate) }
             }
@@ -105,9 +139,9 @@ public final class Voice {
     // MARK: Text to speech
 
     /// 24 kHz mono 16-bit wav in the temp folder. shortcut: files are never deleted, the OS clears tmp; delete after playback if it ever matters.
-    public func synthesize(_ text: String) async throws -> URL {
+    public func synthesize(_ text: String, voice: String? = nil) async throws -> URL {
         guard let tts else { throw VoiceError.notPrepared }
-        let wav = try await tts.synthesize(text: text)
+        let wav = try await tts.synthesize(text: text, voice: voice)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("glide-\(UUID().uuidString).wav")
         try wav.write(to: url)
         return url

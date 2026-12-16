@@ -51,7 +51,7 @@ extension Stage {
         tag.foregroundColor = NSColor(white: 1, alpha: 0.95).cgColor
     }
 
-    private var orbCentre: CGPoint { CGPoint(x: pill.frame.minX + orb.position.x, y: pill.frame.minY + orb.position.y) }
+    private var orbCentre: CGPoint { pill.convert(orb.position, to: root) }
 
     func label(_ s: String) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -74,10 +74,10 @@ extension Stage {
         let from = hidden ? orbCentre : (pointer.presentation()?.position ?? pointer.position)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         pointer.position = to; pointer.opacity = 1
-        if hidden { tagBox.frame.origin = Motion.tagOffset(tip: to, size: tagBox.bounds.size, bounds: root.bounds) }
+        if hidden { tagBox.frame.origin = Motion.tagOffset(tip: to, size: tagBox.frame.size, bounds: root.bounds) }
         CATransaction.commit()
         CATransaction.begin(); CATransaction.setAnimationDuration(0.18)  // the tag swings to whichever side fits
-        tagBox.frame.origin = Motion.tagOffset(tip: to, size: tagBox.bounds.size, bounds: root.bounds)
+        tagBox.frame.origin = Motion.tagOffset(tip: to, size: tagBox.frame.size, bounds: root.bounds)
         CATransaction.commit()
         let t = reduce ? 0 : Motion.glideTime(from, to)
         if reduce {
@@ -230,24 +230,26 @@ extension Stage {
     }
 
     /// An arrow drawn from a short label to a target (layer space), held for `seconds`, then faded.
+    /// With no label it is a circle drawn round the target instead, the way a marker would.
     func annotate(_ r: CGRect, label s: String, seconds: Double, reduce: Bool) {
-        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        let w = min(measure(s, font), 280)
-        let c = Motion.callout(target: r, label: CGSize(width: w + 26, height: 28), bounds: root.bounds)
+        let z = size, circle = s.isEmpty
+        let font = NSFont.systemFont(ofSize: 13 * z, weight: .semibold)
+        let w = min(measure(s, font), 280 * z)
+        let c = Motion.callout(target: r, label: CGSize(width: w + 26 * z, height: 28 * z), bounds: root.bounds)
         let note = CALayer()
         note.frame = root.bounds; note.opacity = 0
         let box = CALayer()
-        box.frame = c.label; box.backgroundColor = glass; box.cornerRadius = 14; box.cornerCurve = .continuous
+        box.frame = c.label; box.backgroundColor = glass; box.cornerRadius = 14 * z; box.cornerCurve = .continuous
         box.borderWidth = 1; box.borderColor = color.withAlphaComponent(0.7).cgColor
         box.shadowColor = color.cgColor; box.shadowOpacity = 0.5; box.shadowRadius = 10; box.shadowOffset = .zero
-        box.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        box.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: 14 * z, cornerHeight: 14 * z, transform: nil)
         let t = CATextLayer()
-        t.frame = CGRect(x: 13, y: 5, width: w + 1, height: 18); t.string = s; t.truncationMode = .end
+        t.frame = CGRect(x: 13 * z, y: 5 * z, width: w + 1, height: 18 * z); t.string = s; t.truncationMode = .end
         t.font = font; t.fontSize = font.pointSize; t.contentsScale = scale; t.foregroundColor = NSColor.white.cgColor
         box.addSublayer(t)
-        let f = r.insetBy(dx: -6, dy: -6), k = min(10, f.height / 2)
+        let f = circle ? r.insetBy(dx: -max(12, r.width * 0.12), dy: -max(10, r.height * 0.3)) : r.insetBy(dx: -6, dy: -6), k = min(10, f.height / 2)
         let ring = CAShapeLayer()
-        ring.path = CGPath(roundedRect: f, cornerWidth: k, cornerHeight: k, transform: nil)
+        ring.path = circle ? CGPath(ellipseIn: f, transform: nil) : CGPath(roundedRect: f, cornerWidth: k, cornerHeight: k, transform: nil)
         // the arrow is a curve with an open head, the way a hand would draw it
         let bend = Motion.bow(c.from, c.to)
         let shaft = CGMutablePath(); shaft.move(to: c.from); shaft.addQuadCurve(to: c.to, control: bend)
@@ -255,18 +257,19 @@ extension Stage {
         let head = CGMutablePath()
         for a in [0.5, -0.5] as [CGFloat] {
             let ux = d.x / len, uy = d.y / len
-            head.move(to: CGPoint(x: c.to.x - 12 * (ux * cos(a) - uy * sin(a)), y: c.to.y - 12 * (ux * sin(a) + uy * cos(a))))
+            head.move(to: CGPoint(x: c.to.x - 12 * z * (ux * cos(a) - uy * sin(a)), y: c.to.y - 12 * z * (ux * sin(a) + uy * cos(a))))
             head.addLine(to: c.to)
         }
         shaft.addPath(head)
         var strokes: [CAShapeLayer] = []
-        for (path, width, alpha) in [(ring.path!, 7.0, 0.2), (ring.path!, 2.0, 1.0), (shaft as CGPath, 8.0, 0.2), (shaft as CGPath, 2.5, 1.0)] {
+        let lines: [(CGPath, Double, Double)] = [(ring.path!, circle ? 9 : 7, 0.2), (ring.path!, circle ? 3 : 2, 1)] + (circle ? [] : [(shaft as CGPath, 8, 0.2), (shaft as CGPath, 2.5, 1)])
+        for (path, width, alpha) in lines {
             let l = CAShapeLayer()
-            l.path = path; l.fillColor = nil; l.lineWidth = width; l.lineCap = .round; l.lineJoin = .round
+            l.path = path; l.fillColor = nil; l.lineWidth = width * z; l.lineCap = .round; l.lineJoin = .round
             l.strokeColor = color.withAlphaComponent(alpha).cgColor
             note.addSublayer(l); strokes.append(l)
         }
-        note.addSublayer(box)
+        if !circle { note.addSublayer(box) }
         if !reduce {
             for (i, l) in strokes.enumerated() {
                 let draw = CABasicAnimation(keyPath: "strokeEnd"); draw.fromValue = 0; draw.toValue = 1
@@ -316,7 +319,7 @@ extension Stage {
         label(s)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         pointer.position = p; pointer.opacity = 1
-        tagBox.frame.origin = Motion.tagOffset(tip: p, size: tagBox.bounds.size, bounds: root.bounds)
+        tagBox.frame.origin = Motion.tagOffset(tip: p, size: tagBox.frame.size, bounds: root.bounds)
         CATransaction.commit()
     }
 }

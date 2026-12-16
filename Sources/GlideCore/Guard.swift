@@ -14,6 +14,12 @@ public enum Guard {
         return label.contains(commit) ? .confirm("This looks like it sends, deletes, pays or posts, and may not be undoable.") : .allow
     }
 
+    /// In System Settings everything is open to Glide but the Mac's own protections: switching one of those waits for a yes.
+    public static func protection(label: String) -> Verdict {
+        let guards = #/(?i)\b(firewall|filevault|gatekeeper|lockdown mode|stolen device|remote login|remote management|screen sharing|file sharing|automatic login|find my)\b/#
+        return label.contains(guards) ? .confirm("This changes one of the Mac's own protections.") : .allow
+    }
+
     public static func type(text: String, role: String, secure: Bool) -> Verdict {
         if secure { return .deny("Glide never types into password fields.") }
         if text.contains(#/\b\d{6}\b/#) {
@@ -43,12 +49,16 @@ public enum Guard {
     }
 
     /// Links open freely only for sites on the trusted list. The person adds to that list when they allow one.
-    /// A look-alike such as amazon.net is not amazon.com, so nothing is guessed from the words of the request.
-    public static func openURL(_ s: String, trusted: [String]) -> Verdict {
+    /// A look-alike such as amazon.net is not amazon.com, so nothing is guessed from the words of the request:
+    /// only the site's whole address in those words ("amazon helper demo dot com") counts as the person naming it.
+    public static func openURL(_ s: String, trusted: [String], named request: String = "") -> Verdict {
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = u.host?.lowercased()
         else { return .deny("Glide only opens http and https links.") }
         if trusted.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return .allow }
+        let said = request.lowercased().replacingOccurrences(of: " dot ", with: ".").filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+        let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if site.contains("."), said.contains(site) { return .allow }
         return .confirm("\(host) is not on your trusted sites. A link taken from the screen can be a trap.")
     }
 }

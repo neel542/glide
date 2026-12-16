@@ -32,12 +32,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     var utterance = 0  // goes up as each thing said ends, so a look at its words that comes back late is dropped
     var startedUntil = 0.0  // seconds into the thing being said that Glide has already started on
     var partBusy = false  // one look at the words so far at a time
+    var warmedFor = -1  // the thing being said for which the screen was already loaded into the planner
+    var warming = false
+    var stopping = false
+    var writingUntil = Date.distantPast  // while an answer of Glide's is on screen, "make it bigger" means that writing
+    let warmer = DispatchQueue(label: "glide.warm")  // off the work queue: "open Chrome" never waits behind a warm-up
     @Published var shown = HUDState.idle  // what the overlay shows, which the window's ring follows
     @Published var last = ""  // the last line Glide showed, repeated in the window
     @Published var status = Status()
     @Published var typing = ""  // what is in the window's request box
     @Published var pane = "activity" { didSet { fit() } }  // which half of the window shows: what Glide did, or its settings
-    var busy = 0  // requests being worked on or waiting their turn
+    var busy = 0 { didSet { syncStop() } }  // requests being worked on or waiting their turn
     @Published var overheard = ""  // the last thing the waiting microphone heard, shown in the window while it is open and kept nowhere else
     var settling = 0  // goes up each time the microphone changes under the wait for the name
     var window: NSWindow?
@@ -75,15 +80,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         agent.onTarget = { [unowned self] rect, label, kind in DispatchQueue.main.async {
             switch kind {
             case "type": self.hud.typing(in: rect, label: label)
-            case "point":
+            case "point", "circle":
                 guard let rect else { return }
-                self.hud.arrow(to: rect, label: label)
-                self.arrowUntil = Date() + 4  // the overlay stays until the arrow has faded
+                if kind == "point" { self.hud.arrow(to: rect, label: label) } else { self.hud.circle(rect) }
+                self.arrowUntil = Date() + 4  // the overlay stays until the mark has faded
             default: self.hud.point(at: rect, label: label)
             }
         } }
         let pilot = Pilot(agent: agent, brain: Brain(config: config), recipes: Recipes(file: support.appendingPathComponent("recipes.json")), log: log)
         pilot.onState = { [unowned self] state, text in DispatchQueue.main.async { self.show(state, text) } }
+        hud.onStop = { [unowned self] in
+            self.log.write(["do": "stop", "by": "button"])
+            self.ask("stop")
+        }
         pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async {
             if done > 0 { self.hud.typingDone() }  // a step just ended: if it was typing, its mark goes
             self.hud.steps(lines, done: done)
@@ -133,7 +142,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 }
                 if cmd == "hud" {  // is the overlay really on screen? The app's own answer, for checks
                     return DispatchQueue.main.sync { MainActor.assumeIsolated {
-                        ["status": "ok", "hidden": NSApp.isHidden, "active": NSApp.isActive, "shown": "\(self.shown)"]
+                        if self.testCopy, msg["press"] as? String == "stop" { self.hud.onStop?() }  // a test copy only: the stop button, pressed
+                        return ["status": "ok", "hidden": NSApp.isHidden, "active": NSApp.isActive, "shown": "\(self.shown)", "stop": self.hud.stoppable,
+                                "size": self.config.overlaySize, "text": self.last.count]
                     } }
                 }
                 if cmd == "wake" {  // is the wait for the name alive? Numbers only, never words
@@ -148,11 +159,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     reply["shortcut"] = held
                     reply["presses"] = presses
                     reply["hearing"] = hearing
+                    reply["plan"] = Claude.code != nil  // is the Claude Code command there for this app to call? (the switch is "claudePlan" in the settings)
                     return reply
                 }
-                if self.testCopy, cmd == "call" || cmd == "hear" {  // a test copy only, which never opens a microphone: the shortcut, and a thing said in its session
+                if self.testCopy, cmd == "call" || cmd == "hear" {  // a test copy only, which never opens a microphone: the shortcut, and a thing said in its session (or, with "typed", typed)
                     return DispatchQueue.main.sync { MainActor.assumeIsolated {
-                        if cmd == "call" { self.call() } else { self.said(msg["text"] as? String ?? "", session: true) }
+                        if cmd == "call" { self.call() } else if msg["typed"] as? Bool == true { self.ask(msg["text"] as? String ?? "") } else { self.said(msg["text"] as? String ?? "", session: true) }
                         return ["status": "ok", "hearing": self.hearing, "bar": self.bar.isVisible]
                     } }
                 }
@@ -172,11 +184,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         NSApp.mainMenu = mainMenu()
 
         voice.onLevel = { [unowned self] level in self.hud.level(level) }
+        hud.size = App.factor(config.overlaySize)
         // A test copy (GLIDE_HOME) never takes the shortcut: with the real Glide also running, both would act on the same words.
         if !testCopy { armShortcut() }
         Task {
             do {
-                try await voice.prepare()  // the very first launch compiles the speech models, about 20 seconds, once
+                try await voice.prepare(english: config.speech == "english")  // the very first launch compiles the speech models, about 20 seconds, once
                 voiceReady = true
                 wait()
             } catch {
@@ -356,7 +369,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     /// One request, however it arrived: spoken after the shortcut, spoken after the name, or typed.
     /// `inTurn`: said during a listening session, so it waits behind the task in hand. Anything typed replaces that task.
-    func ask(_ text: String, inTurn: Bool = false) {
+    /// `overheard`: said in a session without the name, so it may not be for Glide: nothing lights up until the planner says it is.
+    func ask(_ text: String, inTurn: Bool = false, overheard: Bool = false) {
+        if restyle(text) { return }
         armedUntil = .distantPast
         let stop = Pilot.isStop(text)
         if !inTurn || stop { turn += 1 }
@@ -364,6 +379,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         // (an AI app driving Glide over the socket shows as acting or waiting with nothing of Glide's own running)
         if !inTurn || stop, busy > 0 || [.thinkingClaude, .acting, .waiting].contains(shown) { pilot.cancel() }
         if stop {
+            stopping = true  // the button goes at once, though the model may take a moment to come back
+            syncStop()
             let pilot = pilot!
             work.async { pilot.forgetQuestion() }
             return flash("Stopped.")
@@ -375,27 +392,76 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             if !(lastApp.map { !$0.isTerminated && $0.activate() } ?? false) { NSApp.deactivate() }
         }
         let waits = inTurn && busy > 0, mine = turn
-        if !waits { begin(text) }
+        if !waits { begin(text, quiet: overheard) }
         let pilot = pilot!
         busy += 1
         work.asyncAfter(deadline: .now() + (back ? 0.4 : 0)) {
             // Its turn has come. It shows and runs now, unless "stop" or a typed request arrived while it waited.
             if waits, !DispatchQueue.main.sync(execute: { MainActor.assumeIsolated {
-                if mine == self.turn { self.begin(text) } else { self.busy -= 1 }
+                if mine == self.turn { self.begin(text, quiet: overheard) } else { self.busy -= 1 }
                 return mine == self.turn
             } }) { return }
-            let reply = pilot.handle(text)
+            let reply = pilot.handle(text, heard: overheard)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.busy -= 1
+                if self.hearing { self.warm() }  // what was just done changed the screen: load it now, before the next thing is said
                 if reply["status"] as? String == "ask_user", let question = reply["say"] as? String, self.config.wake || self.hearing { self.arm(question, for: 20) }
             } }
         }
     }
 
-    private func begin(_ text: String) {
+    private func begin(_ text: String, quiet: Bool = false) {
+        stopping = false
         asked = text
         hud.question("")
-        show(.thinkingLocal, text)
+        guard quiet else { return show(.thinkingLocal, text) }
+        changes += 1  // the words stay in the pill as they were heard, and nothing else changes yet
+        hud.steps([], done: 0)
+        hud.text(text)
+        set(.listening)
+    }
+
+    static let inks: [String: NSColor] = ["red": .systemRed, "yellow": .systemYellow, "green": .systemGreen, "blue": .systemBlue, "orange": .systemOrange,
+                                          "pink": .systemPink, "purple": .systemPurple]
+
+    /// "Write that in red", "make it way bigger", "get rid of that": said while Glide's own writing is on screen, the words are
+    /// about that writing, so it changes at once and no model is asked. With nothing of Glide's showing they are an ordinary request.
+    func restyle(_ text: String) -> Bool {
+        guard busy == 0, Date() < writingUntil, !last.isEmpty, let change = Pilot.restyle(text) else { return false }
+        log.write(["do": "restyle"])
+        switch change {
+        case .clear:
+            writingUntil = .distantPast
+            changes += 1
+            rest()
+            return true
+        case .ink(let name): hud.ink = App.inks[name]  // white is nil: the usual ink
+        case .bigger, .smaller:
+            let now = App.sizes.firstIndex { $0.key == config.overlaySize } ?? 2
+            config.overlaySize = App.sizes[min(max(now + (change == .bigger ? 1 : -1), 0), App.sizes.count - 1)].key
+            save()
+            hud.size = App.factor(config.overlaySize)
+        }
+        changes += 1
+        hud.text(last, written: true)  // the same words again, in the new ink or size
+        if shown == .idle || shown == .listening { set(.acting) }
+        writingUntil = Date() + hud.readTime
+        hide(after: hud.readTime)
+        return true
+    }
+
+    /// Loads the screen in front into the local planner while nothing is being asked, so the next plan has only the request to read.
+    func warm() {
+        guard busy == 0, !warming, config.brain != "claude", let pilot else { return }
+        warming = true
+        let warmer = warmer
+        work.async {
+            let screen = pilot.agent.read()
+            warmer.async {
+                pilot.brain.warm(screen: screen)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.warming = false } }
+            }
+        }
     }
 
     lazy var bar: TypeBar = {
@@ -430,7 +496,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard hearing || config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
         do {
             let part: (([Float], Double) -> Void)? = hearing ? { [unowned self] clip, rate in MainActor.assumeIsolated { self.partial(clip, rate) } } : nil
-            try voice.startWaiting(partial: part) { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
+            let pause: (([Float], Double, Int) -> Void)? = hearing ? { [unowned self] clip, rate, tag in MainActor.assumeIsolated { self.paused(clip, rate, tag) } } : nil
+            try voice.startWaiting(partial: part, pause: pause) { [unowned self] clip, rate in MainActor.assumeIsolated { self.heard(clip, rate) } }
             log.write(["do": "wake", "status": "waiting"])
         } catch {
             log.write(["do": "wake", "status": "no microphone: \(error)"])
@@ -451,6 +518,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     }
 
     @objc func toggleWake() { setWake(!config.wake) }
+
+    /// The overlay's sizes, smallest first. The first is the size it was first built at, which read as too small on a desk monitor.
+    static let sizes: [(key: String, title: String, factor: CGFloat)] = [("small", "Small", 1), ("medium", "Medium", 1.3), ("large", "Large", 1.6), ("huge", "Extra large", 2)]
+    static func factor(_ key: String) -> CGFloat { sizes.first { $0.key == key }?.factor ?? 1.6 }
+
+    func setOverlaySize(_ key: String) {
+        config.overlaySize = key
+        save()
+        hud.size = App.factor(key)
+        if busy == 0 { flash("This is the \(App.sizes.first { $0.key == key }?.title.lowercased() ?? key) size") }  // shown at once, in the size picked
+    }
 
     func setShortcut(_ chord: String) {
         config.shortcut = chord
@@ -479,7 +557,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 overheard = text
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
-            if let request { said(request, session: session, busy: busy) } else { live("") }
+            // "Okay.", "Mm-hmm.": nothing is asked, so no model is. Unless Glide is waiting for an answer, where one word can be it.
+            if session, named == nil, !armed, config.skipOthers, Sentences.filler(left) {
+                log.write(["do": "skipped", "chars": left.count, "by": "filler"])
+                return live("")
+            }
+            if let request { said(request, session: session, busy: busy, direct: named != nil) } else { live("") }
+        }
+    }
+
+    /// A quarter second into a pause. A request Glide knows by heart ("open Chrome") ends after a short pause, and words the speech
+    /// model left open ("open four windows and") are given longer, so one request is not cut in two.
+    // Measured (Glide pause-check): the speech model closes 45 of 64 clips cut mid-sentence with a full stop, so a full stop proves
+    // nothing and never shortens the pause. What it leaves open was unfinished every time (0 of 10 whole sentences).
+    func paused(_ clip: [Float], _ rate: Double, _ tag: Int) {
+        guard hearing else { return }
+        Task {
+            guard let heard = try? await voice.hear(clip, rate: rate) else { return }
+            let left = Sentences.text(heard.words, after: startedUntil)
+            voice.end(after: Pilot.needsNoThought(left) ? 0.45 : Sentences.finished(heard.text) ? 0.7 : 1.1, pause: tag)
         }
     }
 
@@ -489,16 +585,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard hearing, !partBusy else { return }
         partBusy = true
         let mine = utterance
+        if warmedFor != mine {
+            warmedFor = mine
+            warm()
+        }
         Task {
             let heard = try? await voice.hear(clip, rate: rate)
             partBusy = false
             guard let heard, hearing, mine == utterance, !heard.text.isEmpty else { return }
-            for sentence in Sentences.ready(heard.words, after: startedUntil) {
-                // Only what needs no model, and only in order. A longer instruction is understood whole:
-                // cut into sentences, "his channel" and "the second one" would lose what they point at.
-                guard Pilot.needsNoThought(sentence.text) else { break }
-                startedUntil = sentence.end
-                said(sentence.text, session: true)
+            for step in Sentences.ready(heard.words, after: startedUntil) {
+                // Only what needs no model, and only in order: "open Calculator" starts at "open Calculator and...".
+                // A longer instruction is understood whole: cut up, "his channel" and "the second one" would lose what they point at.
+                guard Pilot.needsNoThought(step.text, whole: step.whole) else { break }
+                startedUntil = step.end
+                said(step.text, session: true, direct: true)
             }
             live(startedUntil > 0 ? Sentences.text(heard.words, after: startedUntil) : heard.text)
         }
@@ -517,16 +617,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     }
 
     /// A request that was spoken. In a session it waits its turn behind the task in hand; by name, only "stop" interrupts one.
-    func said(_ request: String, session: Bool, busy: Bool = false) {
+    /// `direct`: the name was used, or the words are a step Glide knows by heart, so they are for Glide beyond doubt.
+    func said(_ request: String, session: Bool, busy: Bool = false, direct: Bool = false) {
         guard session ? hearing : !busy || Pilot.isStop(request) else { return }  // a session that ended meanwhile hears nothing more
         log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
         if request.isEmpty { return arm("Yes?", for: 8) }
         if recorder.isRecording { return learned(request) }
+        if session, Pilot.isGoodbye(request) { return hangUp("Stopped listening.") }
         if session {
             bar.orderOut(nil)  // it was said, so the keyboard goes back to the app in front
             quietEnds()
         }
-        ask(request, inTurn: session)
+        ask(request, inTurn: session, overheard: session && !direct && config.skipOthers)
     }
 
     /// Shows that the next thing said is taken as the request, with no name needed.
@@ -550,7 +652,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             NSApp.unhideWithoutActivation()
         }
         hud.set(state)
+        syncStop()
     }
+
+    /// The stop button shows while a task of Glide's own is thinking, acting or waiting for a yes.
+    // shortcut: not while an AI app drives Glide over the socket (nothing of Glide's own is running then); stop that task in the app, or with the word "stop"
+    func syncStop() { hud.stoppable = busy > 0 && !stopping && [.thinkingLocal, .thinkingClaude, .acting, .waiting].contains(shown) }
 
     func hide(after seconds: Double) {
         let tag = changes
@@ -562,7 +669,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func show(_ state: Pilot.State, _ text: String) {
         changes += 1
         if !text.isEmpty {
-            hud.text(text)
+            hud.text(text, written: state == .idle || state == .stopped)
             last = text
         }
         switch state {
@@ -570,9 +677,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             hud.steps([], done: 0)
             set(.thinkingLocal)
         case .thinkingClaude:
+            hud.question(last == asked ? "" : asked)
             set(.thinkingClaude)
             hide(after: 120)  // Claude never came back
         case .acting:
+            hud.question(last == asked ? "" : asked)  // the task stays in sight above the step in hand
             set(.acting)
         case .stopped:
             hud.question(asked)
@@ -583,6 +692,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             hud.question(asked)  // the answer reads apart from what was asked
             if shown == .idle { set(.acting) }
             hide(after: max(hud.readTime, arrowUntil.timeIntervalSinceNow))  // long enough to read the last line, or a whole written answer
+            writingUntil = Date() + hud.readTime + 20  // and for a while after, the person may still say how they want it written
         }
     }
 
@@ -641,6 +751,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         log.write(["do": "listening", "on": hearing, "voice": voiceReady, "microphone": mic == .authorized])
         bar.open(hint: hearing ? "Listening. Say it, or type it" : "Type what you want done")
         guard hearing else { return }
+        warm()
         quietEnds()  // no pill yet: the bar is up in its place and says the same
     }
 

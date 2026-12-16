@@ -81,3 +81,48 @@ func runSessionCheck() -> Int32 {
     done.wait()
     return misses == 0 ? 0 : 1
 }
+
+/// How the speech model writes a clip that stops mid-sentence, and one that stops at the end. The pause that ends a request
+/// is kept short only after words that read as finished, so this is the measure of that rule: each sentence is cut after every
+/// word, a quarter second of quiet is added as in a real pause, and the words so far are judged.
+/// Also compares the two speech models word for word, with `voice` if one is named (for example hm_omega).
+func runPauseCheck(english: Bool, voice name: String?) -> Int32 {
+    let voice = Voice()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        defer { done.signal() }
+        do {
+            try await voice.prepare(english: english)
+            var early = 0, cuts = 0, ended = 0, wrong = 0, total = 0
+            let phrases = ["Open four new browser windows and put the news in the first one.", "Search for Minecraft videos and play the first one.",
+                           "Go to my YouTube channel and show me the last thirty videos.", "Close this tab and go back to the search results.",
+                           "Click on the first video in the list.", "Open Chrome.", "Scroll down.", "What is on this page?",
+                           "Go to amazon helper demo dot com.", "Type hello into the search box and press return."]
+            for phrase in phrases {
+                let file = try AVAudioFile(forReading: try await voice.synthesize(phrase, voice: name))
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { continue }
+                try file.read(into: buffer)
+                let rate = file.processingFormat.sampleRate
+                let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+                let whole = try await voice.hear(samples, rate: rate)
+                let hush = [Float](repeating: 0, count: Int(rate * 0.25))
+                if Sentences.finished(whole.text) { ended += 1 }
+                func bare(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+                let want = bare(phrase), got = bare(whole.text)
+                total += want.count
+                wrong += want.count - want.filter { got.contains($0) }.count
+                for w in whole.words.dropLast() {
+                    let part = try await voice.hear(Array(samples[..<min(samples.count, Int(w.end * rate))]) + hush, rate: rate)
+                    cuts += 1
+                    if Sentences.finished(part.text) { early += 1 }
+                }
+                print("  \(whole.text)")
+            }
+            print("\(english ? "English model" : "Many-language model")\(name.map { ", voice " + $0 } ?? ""): words missed \(wrong) of \(total) | whole sentences left open \(phrases.count - ended) of \(phrases.count) | cut mid-sentence and left open \(cuts - early) of \(cuts)")
+        } catch {
+            print("could not run: \(error)")
+        }
+    }
+    done.wait()
+    return 0
+}

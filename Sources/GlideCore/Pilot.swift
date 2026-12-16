@@ -35,12 +35,18 @@ public final class Pilot {
     private var sawKept = false  // a round of this task read an app the settings keep on this Mac, so what was done stays here too
     private var lastPoll = 0.0
     private var asked = 0
+    private var unsure = false  // the words came from an open microphone and may not be for Glide: the planner says, before anything shows
 
     public init(agent: Agent, brain: Brain, recipes: Recipes, log: Log) {
         self.agent = agent
         self.brain = brain
         self.recipes = recipes
         self.log = log
+        agent.review = { [unowned self] request, host in
+            let fits = self.brain.fits(request: request, host: host)
+            self.log.write(["do": "second_look", "fits": fits])
+            return fits
+        }
         agent.locate = { [unowned self] target in
             let shot = try Shot.main()
             let at = try self.brain.locate(target, png: shot.png)
@@ -57,6 +63,11 @@ public final class Pilot {
     }
 
     /// Claude Code with the Glide plugin asks for work twice a second while it is open.
+    /// Claude through Claude Code's own command: switched on by the person, and the command is on this Mac.
+    public var codeFound: () -> Bool = { Claude.code != nil }
+    private var onPlan: Bool { config.claudePlan && codeFound() }
+    private var claudeReachable: Bool { claudeConnected || onPlan || apiKey() != nil }
+
     public var claudeConnected: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -91,7 +102,7 @@ public final class Pilot {
         let now = CFAbsoluteTimeGetCurrent()
         var e: [String: Any] = ["asked": heard, "said": text, "status": status, "by": via, "ms": Int((now - began) * 1000),
                                 "steps": trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed]
-        if tokens != (0, 0), let p = Claude.prices[config.claudeModel] { e["usd"] = (Double(tokens.0) * p.in + Double(tokens.1) * p.out) / 1_000_000 }
+        if tokens != (0, 0), via == "Claude, on your key", let p = Claude.prices[config.claudeModel] { e["usd"] = (Double(tokens.0) * p.in + Double(tokens.1) * p.out) / 1_000_000 }
         history?.add(e)
         talk = Array((talk + [(heard, text, now)]).suffix(4))
         began = 0
@@ -128,6 +139,7 @@ public final class Pilot {
         case "note": return "note: \(a["text"] as? String ?? "")"
         case "look": return "look at the screen"
         case "point": return "point at \(label ?? a["text"] as? String ?? "")"
+        case "circle": return "circle \(label ?? "it")"
         case "screenshot": return "save a screenshot"
         case "wait_for": return "wait for \(a["what"] as? String ?? "the app")"
         case "ask_user": return "ask you"
@@ -169,10 +181,40 @@ public final class Pilot {
         return why.contains("Accessibility is off") || (last?["do"] as? String == "screenshot" && why.contains("is off for Glide")) ? why : nil
     }
 
+    /// "Hang up", "that's all": said in a listening session, it ends the session.
+    public static func isGoodbye(_ request: String) -> Bool {
+        let t = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return t.wholeMatch(of: #/(ok(ay)?,? )?(can (we|you) )?(hang up|end the call|hang up and end the call|stop listening|goodbye|bye|that's all|that is all)( now| for now)?/#) != nil
+    }
+
+    /// What the person wants done to Glide's own writing on screen, if that is what the words are about.
+    public enum Restyle: Equatable { case ink(String), bigger, smaller, clear }
+    public static func restyle(_ request: String) -> Restyle? {
+        let t = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .replacing(#/^((ok(ay)?|yeah|cool|nice|um|uh|and|now|please),? )*(can you |could you )?(actually |just )?/#, with: "")
+        if let m = t.wholeMatch(of: #/(?:write|make|show|put|do) (?:that|it|this|the text|the writing|your answer|the answer) (?:in )?(red|yellow|green|blue|orange|pink|purple|white)/#) { return .ink(String(m.1)) }
+        if let m = t.wholeMatch(of: #/(?:change|make) the colou?r (?:to )?(red|yellow|green|blue|orange|pink|purple|white)/#) { return .ink(String(m.1)) }
+        if t.wholeMatch(of: #/(?:make|write) (?:that|it|this|the text|the writing|your answer|the answer) (?:way |much |a bit |a little |even )?(?:bigger|larger)|bigger/#) != nil { return .bigger }
+        if t.wholeMatch(of: #/(?:make|write) (?:that|it|this|the text|the writing|your answer|the answer) (?:way |much |a bit |a little |even )?smaller|smaller/#) != nil { return .smaller }
+        if t.wholeMatch(of: #/(?:get rid of|remove|clear|hide) (?:that|it|this|the text|the writing|your answer|the answer)/#) != nil { return .clear }
+        return nil
+    }
+
     /// Requests that need no model at all: "open Chrome", "go to github.com", "google air fryers". Nil for everything else.
     static func instant(_ request: String, apps: [String]) -> [String: Any]? {
-        var t = request.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        for head in ["hey ", "please ", "can you ", "could you ", "just "] where t.lowercased().hasPrefix(head) { t = String(t.dropFirst(head.count)) }
+        let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        var t = request.trimmingCharacters(in: edges)
+        // the ways a spoken request begins, peeled off until none is left: "Okay, so I want you to just open up..."
+        var peeled = true
+        while peeled {
+            peeled = false
+            for head in ["hey", "okay", "ok", "so", "now", "uh", "um", "and", "then", "also", "first", "please", "can you", "could you", "would you", "will you",
+                         "you can", "i want you to", "i need you to", "i want to", "i will", "i'll", "let's", "go ahead and", "just"] {
+                guard t.lowercased().hasPrefix(head), let next = t.dropFirst(head.count).first, next == " " || next == "," else { continue }
+                t = String(t.dropFirst(head.count)).trimmingCharacters(in: edges)
+                peeled = true
+            }
+        }
         for tail in [" please", " for me", " now"] where t.lowercased().hasSuffix(tail) { t = String(t.dropLast(tail.count)) }
         func search(_ base: String, _ key: String, _ query: Substring) -> [String: Any] {
             var c = URLComponents(string: base)!
@@ -187,6 +229,9 @@ public final class Pilot {
         if l.wholeMatch(of: #/(hide|minimi[sz]e) (all |every |all the |the )?other (apps|app|windows)|hide others/#) != nil { return ["do": "window", "to": "hide_others"] }
         if l.wholeMatch(of: #/close (this|the) window/#) != nil { return ["do": "window", "to": "close"] }
         if let m = l.wholeMatch(of: #/scroll (down|up)/#) { return ["do": "key", "keys": m.1 == "down" ? "pagedown" : "pageup"] }
+        // one key, said as a word: the way a game or a list is steered by voice ("Left. Down. Left. Up.")
+        if let m = l.wholeMatch(of: #/(?:(?:press|hit|go) )?(left|right|up|down)(?: arrow)?/#) { return ["do": "key", "keys": String(m.1)] }
+        if let m = l.wholeMatch(of: #/(?:press|hit) (?:the )?(enter|return|escape|space|tab)(?: key)?/#) { return ["do": "key", "keys": m.1 == "enter" ? "return" : String(m.1)] }
         if l.wholeMatch(of: #/(take|save) a screenshot|screenshot( this| the screen)?|save (this|it) as a screenshot/#) != nil { return ["do": "screenshot"] }
         // a plain "search for X" is left to the model: it usually means the search box of the app in front
         if let m = t.wholeMatch(of: #/(?i)(?:search youtube for|youtube) (.+)|search (?:for )?(.+) on youtube/#), let q = m.1 ?? m.2 {
@@ -196,7 +241,12 @@ public final class Pilot {
             return search("https://www.google.com/search", "q", q)
         }
         guard let m = t.wholeMatch(of: #/(?i)(open up|open|launch|start|go to|switch to) (.+)/#) else { return nil }
-        let what = String(m.2)
+        var what = String(m.2)
+        // a site as it is said and as the speech model writes it: "amazon helper demo dot com", "Amazon HelperDemo.com"
+        var joined = what.replacingOccurrences(of: " dot ", with: ".", options: .caseInsensitive)
+        if joined.lowercased().hasPrefix("the ") { joined = String(joined.dropFirst(4)) }
+        joined = joined.replacingOccurrences(of: " ", with: "").lowercased()
+        if joined != what, joined.wholeMatch(of: #/[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|in|io|ai|co|app|dev|me|tv|us|uk|gov|edu|info|so|new)/#) != nil { what = joined }
         if what.wholeMatch(of: #/(https?:\/\/)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(\/\S*)?/#) != nil {
             return ["do": "open_url", "url": what.contains("://") ? what : "https://" + what]
         }
@@ -210,10 +260,17 @@ public final class Pilot {
     }
 
     /// Can this be started at once, with no model, while the person is still saying the rest?
-    public static func needsNoThought(_ request: String) -> Bool { instant(request, apps: Agent.installedApps()) != nil }
+    /// `whole`: the words ended as a sentence. A search takes every word that follows it, so only the end of the sentence shows
+    /// where it stops: "google cats and dogs" is not started at "google cats".
+    public static func needsNoThought(_ request: String, whole: Bool = true) -> Bool {
+        guard let a = instant(request, apps: Agent.installedApps()) else { return false }
+        return whole || !((a["url"] as? String)?.contains("?") ?? false)
+    }
 
     /// One spoken or typed request, start to finish.
-    public func handle(_ text: String) -> [String: Any] {
+    /// `overheard`: said in an open listening session with no name, so it may not have been said to Glide at all.
+    public func handle(_ text: String, heard overheard: Bool = false) -> [String: Any] {
+        unsure = overheard && question == nil && config.skipOthers  // an answer to Glide's own question is for Glide
         // A task still with Claude Code is replaced by this one: it is taken back if not yet picked up, and its late steps are refused.
         replaced = via == "Claude Code" && began > 0 ? request : nil
         lock.lock()
@@ -232,6 +289,7 @@ public final class Pilot {
             failed = []
             sawKept = false
         }
+        agent.said = request
 
         // a route the person taught comes first, even for words that are simple enough to need no model
         if let hit = recipes.find(request) {
@@ -278,7 +336,7 @@ public final class Pilot {
         // A local failure goes to Claude only when Claude can be reached. Otherwise the real reason is the useful thing to say:
         // "is LM Studio running?" helps, "Claude is not connected" would hide it. And Claude itself has nobody left to pass a task to.
         func stuck(_ why: String, _ line: String) -> [String: Any] {
-            !cloud && config.brain == "auto" && (claudeConnected || apiKey() != nil) ? handOff(why) : finish(.stopped, "error", line)
+            !cloud && config.brain == "auto" && claudeReachable ? handOff(why) : finish(.stopped, "error", line)
         }
         // A task Claude was paid to work out is kept, so the same request replays next time with no model at all.
         func finished(_ line: String) -> [String: Any] {
@@ -287,12 +345,13 @@ public final class Pilot {
             }
             return finish(.idle, "done", line)
         }
-        if cloud { via = "Claude, on your key" }
+        if cloud { via = key == Brain.onPlan ? "Claude, on your plan" : "Claude, on your key" }
         var failures = 0, refusals = 0, before = Data()
         // Local rounds are free, so a long task gets room. What ends a task that is going nowhere is the same steps on the same screen.
-        for _ in 0..<(cloud ? 12 : 20) {
+        for round in 0..<(cloud ? 12 : 20) {
             if agent.cancelled { return finish(.idle, "cancelled", "") }
-            onState?(cloud ? .thinkingClaude : .thinkingLocal, text)
+            let quiet = unsure && round == 0 && !cloud  // nothing lights up for words that may be a video or a call
+            if !quiet { onState?(cloud ? .thinkingClaude : .thinkingLocal, text) }
             let plan: Plan
             // Claude only gets a screen the settings allow out of this Mac
             let screen = cloud ? cloudScreen() : agent.read()
@@ -300,14 +359,22 @@ public final class Pilot {
             do {
                 // a picture of the screen and the talk so far stay on this Mac: Claude plans from the request and the list
                 plan = try brain.plan(request: request, screen: screen, history: trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed,
-                                      key: key, picture: cloud ? nil : agent.takePicture(), talk: cloud ? [] : recent())
+                                      key: key, picture: cloud ? nil : agent.takePicture(), talk: cloud ? [] : recent(), heard: quiet)
             } catch {
                 log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
                 return stuck("the local model did not answer", "\(error)")
             }
-            log.write(cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
+            log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
+                : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count])
             tokens = (tokens.0 + plan.tokensIn, tokens.1 + plan.tokensOut)
+            if agent.cancelled { return finish(.idle, "cancelled", "") }  // stopped while the model was thinking: what it came back with is dropped, an answer included
+            if plan.actions.contains(where: { $0["do"] as? String == "ignore" }) {  // not for Glide: no line in the Activity list, nothing remembered or shown
+                log.write(["do": "skipped", "chars": heard.count])
+                began = 0
+                onState?(.idle, "")
+                return ["status": "skipped", "say": ""]
+            }
             // each way of going nowhere is told to the planner once, and ends the task the second time
             func again(_ why: String, _ line: String) -> [String: Any]? {
                 failures += 1
@@ -317,7 +384,7 @@ public final class Pilot {
             if let h = plan.actions.first(where: { $0["do"] as? String == "hand_off" }) {
                 let why = h["why"] as? String ?? "no reason given"
                 if cloud { return finish(.stopped, "error", "Claude could not do this one: \(why)") }
-                if config.brain != "local", claudeConnected || apiKey() != nil { return handOff(why) }
+                if config.brain != "local", claudeReachable { return handOff(why) }
                 // With Claude out of reach the local model carries on itself rather than giving up at the first hard task.
                 refusals += 1
                 if refusals == 2 { return finish(.stopped, "error", config.brain == "local" ? "That needs Claude, and Glide is set to local only."
@@ -407,13 +474,14 @@ public final class Pilot {
 
     private func handOff(_ why: String) -> [String: Any] {
         guard claudeConnected else {
-            // No Claude Code session is listening. The person's own API key, when they gave one, does the same job.
-            if let key = apiKey() {
-                log.write(["do": "hand_off", "why": why, "to": "api"])
+            // No Claude Code session is listening. Claude Code's own command does the job on the person's plan, when they switched that on;
+            // failing that, their API key, when they gave one.
+            if let key = onPlan ? Brain.onPlan : apiKey() {
+                log.write(["do": "hand_off", "why": why, "to": key == Brain.onPlan ? "plan" : "api"])
                 if sawKept { (trail, failed) = ([], []) }  // notes and steps taken on a screen kept on this Mac do not follow the task to Claude
                 return work(request, key: key)
             }
-            return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Open Claude Code with the Glide plugin, or add a Claude API key from Glide's menu, then ask again.")
+            return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Turn on Claude in Glide's Settings, under Brain, then ask again.")
         }
         log.write(["do": "hand_off", "why": why])
         via = "Claude Code"
