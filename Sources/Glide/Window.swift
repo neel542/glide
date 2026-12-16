@@ -3,22 +3,29 @@ import GlideHUD
 import GlideVoice
 import SwiftUI
 
-/// What the window shows about this Mac and the models, read again every two seconds while it is open.
+/// What the window shows about this Mac, the models and what Glide has done, read again every two seconds while it is open.
 struct Status {
     var models: [String] = []
-    var claude = false, hasKey = false, accessibility = false, microphone = false
-    var memory = ""
-    var today: [String] = []
+    var claude = false, hasKey = false, accessibility = false, microphone = false, sight = false
+    var entries: [Entry] = []
+    var spentToday = 0.0  // dollars on the person's Claude API key today
 }
 
-/// Glide's one window: a box to type a request in, and every setting the menu-bar menu has, as switches and pickers.
+/// One request in the Activity list: what was asked, what Glide said, what did it, how long it took and the steps.
+struct Entry: Identifiable {
+    let id: Int
+    let time, asked, said, by, status, took, steps: String
+}
+
+/// Glide's one window: a box to type a request in, the list of what Glide did, and its settings.
 struct MainView: View {
     @ObservedObject var app: App  // the text being typed lives there too: without Xcode, SwiftUI's @State cannot be built
 
+    static let violet = Color(red: 0.64, green: 0.50, blue: 1.00)
     /// The overlay's colours: cyan on this Mac, violet when Claude is working, amber when Glide waits for the person.
     var tint: Color {
         switch app.shown {
-        case .thinkingClaude: Color(red: 0.64, green: 0.50, blue: 1.00)
+        case .thinkingClaude: MainView.violet
         case .waiting: Color(red: 1.00, green: 0.72, blue: 0.28)
         default: Color(red: 0.25, green: 0.86, blue: 1.00)
         }
@@ -38,76 +45,151 @@ struct MainView: View {
                     .onSubmit { app.typed() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 22).padding(.top, 40).padding(.bottom, 4)
+            .padding(.horizontal, 22).padding(.top, 40).padding(.bottom, 12)
 
-            HStack(alignment: .top, spacing: 0) {
-                Form {
-                    Section("Voice") {
-                        Toggle("Listen for the name", isOn: Binding(get: { app.config.wake }, set: { app.setWake($0) }))
-                        TextField("Name", text: app.bind(\.wakeName), prompt: Text("Jarvis"))
-                        if app.config.wake, !app.overheard.isEmpty { LabeledContent("Last heard", value: app.overheard).lineLimit(1) }
-                        Picker("Talk key", selection: Binding(get: { app.config.talkKey }, set: { app.setTalkKey($0) })) {
-                            ForEach(HoldKey.keys.map(\.name), id: \.self) { Text(HoldKey.label($0)).tag($0) }
-                        }
-                        Toggle("Speak replies", isOn: app.bind(\.speak))
-                    }
-                    Section("Brain") {
-                        Picker("Plans with", selection: app.bind(\.brain)) {
-                            Text("This Mac first, Claude when needed").tag("auto")
-                            Text("This Mac only").tag("local")
-                            Text("Claude only").tag("claude")
-                        }
-                        if app.status.models.isEmpty {
-                            LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(.red) }
-                        } else {
-                            Picker("Local model", selection: app.bind(\.plannerModel)) {
-                                ForEach(Array(Set(app.status.models + [app.config.plannerModel])).sorted(), id: \.self) { Text($0).tag($0) }
-                            }
-                        }
-                        LabeledContent("Claude Code") {
-                            if app.status.claude { Text("Connected").foregroundStyle(.green) } else { Button("Open in Terminal") { app.startClaude() } }
-                        }
-                        LabeledContent("Claude API key") { Button(app.status.hasKey ? "Change" : "Add a key") { app.setKey() } }
-                        if app.status.hasKey {
-                            Picker("Model on your key", selection: app.bind(\.claudeModel)) {
-                                Text("Claude Opus 5.5").tag("claude-opus-5-5")
-                                Text("Claude Sonnet 5.5").tag("claude-sonnet-5-5")
-                            }
-                        }
-                    }
-                    HStack {
-                        Button(app.recorder.isRecording ? "Stop teaching" : "Teach a task") { app.teach() }
-                        Button("Recipes") { app.showFile("recipes.json") }
-                        Button("Settings file") { app.showFile("config.json") }
-                        Button("Activity log") { app.showFile("log") }
-                    }
+            Picker("", selection: $app.pane) {
+                Text("Activity").tag("activity")
+                Text("Settings").tag("settings")
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 220).padding(.bottom, 12)
+
+            if app.pane == "activity" { activity } else { settings }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .tint(tint)
+        .toggleStyle(.switch)
+    }
+
+    // MARK: what Glide did
+
+    var activity: some View {
+        let entries = app.status.entries
+        return VStack(alignment: .leading, spacing: 0) {
+            if entries.isEmpty {
+                Text("Tap \(HoldKey.label(app.config.talkKey)) and type what you want done. Every request is kept here with what Glide did.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary).padding(16)
+            } else {
+                HStack {
+                    Text("\(entries.count) \(entries.count == 1 ? "request" : "requests")" + (app.status.spentToday > 0 ? String(format: ", Claude today $%.3f", app.status.spentToday) : ""))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear") { app.clearHistory() }.controlSize(.small)
                 }
-                Form {
-                    Section("Safety") {
-                        ForEach(App.switches.indices, id: \.self) { i in
-                            Toggle(App.switches[i].title, isOn: Binding(get: { app.config[keyPath: App.switches[i].key] }, set: { _ in app.flipSafety(i) }))
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                Divider()
+                // a short list is as tall as its rows; a long one scrolls
+                if entries.count > 5 { ScrollView { rows(entries) } } else { rows(entries) }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12)))
+        .padding(.horizontal, 22).padding(.bottom, 22)
+    }
+
+    func rows(_ entries: [Entry]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { e in
+                row(e)
+                if e.id != entries.last?.id { Divider().opacity(0.5) }
+            }
+        }
+    }
+
+    /// How a request ended, as a colour and the word that goes with it. A finished one needs no word: its answer says so.
+    static func ending(_ status: String) -> (colour: Color, word: String) {
+        switch status {
+        case "done", "ok": (.green, "")
+        case "ask_user": (.orange, "Asked you")
+        case "handed_off": (.orange, "Passed on")
+        case "cancelled": (.orange, "Stopped")
+        case "interrupted": (.orange, "You took over")
+        case "declined": (.orange, "You said no")
+        case "denied": (.red, "Blocked")
+        default: (.red, "Did not finish")
+        }
+    }
+
+    func row(_ e: Entry) -> some View {
+        let end = MainView.ending(e.status)
+        return HStack(alignment: .top, spacing: 12) {
+            Circle().fill(end.colour).frame(width: 8, height: 8).padding(.top, 5)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(e.asked).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                if !e.said.isEmpty { Text(e.said).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(3) }
+                if !e.steps.isEmpty { Text(e.steps).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(2) }
+            }
+            Spacer(minLength: 16)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(e.by).font(.system(size: 12, weight: .medium)).foregroundStyle(e.by.hasPrefix("Claude") ? MainView.violet : Color(red: 0.25, green: 0.86, blue: 1.00))
+                Text(e.took).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                if !end.word.isEmpty { Text(end.word).font(.system(size: 12, weight: .medium)).foregroundStyle(end.colour) }
+                Text(e.time).font(.system(size: 11)).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    // MARK: settings
+
+    var settings: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Form {
+                Section("Voice") {
+                    Toggle("Listen for the name", isOn: Binding(get: { app.config.wake }, set: { app.setWake($0) }))
+                    TextField("Name", text: app.bind(\.wakeName), prompt: Text("Jarvis"))
+                    if app.config.wake, !app.overheard.isEmpty { LabeledContent("Last heard", value: app.overheard).lineLimit(1) }
+                    Picker("Talk key", selection: Binding(get: { app.config.talkKey }, set: { app.setTalkKey($0) })) {
+                        ForEach(HoldKey.keys.map(\.name), id: \.self) { Text(HoldKey.label($0)).tag($0) }
+                    }
+                    Toggle("Speak replies", isOn: app.bind(\.speak))
+                }
+                Section("Brain") {
+                    Picker("Plans with", selection: app.bind(\.brain)) {
+                        Text("This Mac first, Claude when needed").tag("auto")
+                        Text("This Mac only").tag("local")
+                        Text("Claude only").tag("claude")
+                    }
+                    if app.status.models.isEmpty {
+                        LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(.red) }
+                    } else {
+                        Picker("Local model", selection: app.bind(\.plannerModel)) {
+                            ForEach(Array(Set(app.status.models + [app.config.plannerModel])).sorted(), id: \.self) { Text($0).tag($0) }
                         }
                     }
-                    Section("This Mac") {
-                        LabeledContent("Accessibility") {
-                            if app.status.accessibility { Text("On").foregroundStyle(.green) } else { Button("Turn on") { app.allowAccessibility() } }
-                        }
-                        LabeledContent("Microphone") {
-                            if app.status.microphone { Text("On").foregroundStyle(.green) } else { Button("Turn on") { app.allowMicrophone() } }
-                        }
-                        LabeledContent("Memory free", value: app.status.memory)
-                        ForEach(app.status.today, id: \.self) { line in
-                            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                            LabeledContent(parts[0], value: parts.count > 1 ? parts[1] : "")
+                    LabeledContent("Claude Code") {
+                        if app.status.claude { Text("Connected").foregroundStyle(.green) } else { Button("Open in Terminal") { app.startClaude() } }
+                    }
+                    LabeledContent("Claude API key") { Button(app.status.hasKey ? "Change" : "Add a key") { app.setKey() } }
+                    if app.status.hasKey {
+                        Picker("Model on your key", selection: app.bind(\.claudeModel)) {
+                            Text("Claude Opus 5.5").tag("claude-opus-5-5")
+                            Text("Claude Sonnet 5.5").tag("claude-sonnet-5-5")
                         }
                     }
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .scrollDisabled(true)
+            Form {
+                // a permission is only listed while it is off
+                if !(app.status.accessibility && app.status.microphone && app.status.sight) {
+                    Section("Needs you") {
+                        if !app.status.accessibility { LabeledContent("Accessibility, to click and type") { Button("Turn on") { app.allowAccessibility() } } }
+                        if !app.status.microphone { LabeledContent("Microphone, to speak to it") { Button("Turn on") { app.allowMicrophone() } } }
+                        if !app.status.sight { LabeledContent("Screen Recording, to look at pictures and games") { Button("Turn on") { app.allowScreen() } } }
+                    }
+                }
+                Section("Safety") {
+                    ForEach(App.switches.indices, id: \.self) { i in
+                        Toggle(App.switches[i].title, isOn: Binding(get: { app.config[keyPath: App.switches[i].key] }, set: { _ in app.flipSafety(i) }))
+                    }
+                }
+                HStack {
+                    Button(app.recorder.isRecording ? "Stop teaching" : "Teach a task") { app.teach() }
+                    Button("Recipes") { app.showFile("recipes.json") }
+                }
+            }
         }
-        .tint(tint)
-        .toggleStyle(.switch)
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollDisabled(true)
     }
 }

@@ -4,7 +4,7 @@ import Security
 /// Claude through the person's own Anthropic API key: it plans the hard tasks when no Claude Code session is listening.
 /// Swift has no official Anthropic SDK, so this is the Messages API over plain HTTPS.
 public enum Claude {
-    /// US dollars per million tokens, in and out, for the menu's cost line.
+    /// US dollars per million tokens, in and out, for the cost shown in the Activity list.
     // shortcut: list prices of December 2026, change them here when Anthropic does (a model not listed shows tokens without dollars)
     public static let prices: [String: (in: Double, out: Double)] = ["claude-opus-5-5": (4, 20), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.1, 0.5)]
 
@@ -70,19 +70,5 @@ public enum Claude {
         else { throw Fail(stop == "refusal" ? "Claude declined this request." : "Claude's reply was not a finished plan (\(stop)).") }
         let usage = json["usage"] as? [String: Any] ?? [:]
         return (text, usage["input_tokens"] as? Int ?? 0, usage["output_tokens"] as? Int ?? 0)
-    }
-
-    /// The menu's line for today's calls on the API key, from the log. Dollars only when every call's model has a listed price.
-    public static func spent(_ today: [[String: Any]]) -> String {
-        let calls = today.filter { $0["do"] as? String == "claude_api" }
-        var tokensIn = 0, tokensOut = 0, dollars: Double? = 0
-        for c in calls {
-            let i = c["in"] as? Int ?? 0, o = c["out"] as? Int ?? 0
-            tokensIn += i
-            tokensOut += o
-            dollars = prices[c["model"] as? String ?? ""].flatMap { p in dollars.map { $0 + (Double(i) * p.in + Double(o) * p.out) / 1_000_000 } }
-        }
-        return "Today on your API key: \(calls.count) \(calls.count == 1 ? "call" : "calls"), \(tokensIn) tokens in, \(tokensOut) out"
-            + (dollars.map { String(format: ", about $%.3f", $0) } ?? "")
     }
 }

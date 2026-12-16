@@ -45,6 +45,7 @@ public struct Config: Codable {
         "discord.com", "twitch.tv", "pinterest.com", "medium.com", "stackoverflow.com", "tiktok.com", "threads.com", "quora.com", "icloud.com",
         "yahoo.com", "nytimes.com", "bbc.com", "bbc.co.uk", "imdb.com", "airtable.com", "asana.com", "trello.com", "calendly.com", "vimeo.com",
         "booking.com", "airbnb.com", "skyscanner.com", "makemytrip.com", "flipkart.com", "zomato.com", "swiggy.com", "blinkit.com",
+        "sheets.new", "docs.new", "slides.new",  // Google's own short links for a new file
     ]
     /// Sites Glide may open without asking.
     public var trustedHosts = [

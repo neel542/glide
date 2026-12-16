@@ -21,7 +21,9 @@ check "a second copy refuses to start" "$("$BIN")" "already running"
 
 open -a Finder; sleep 0.5  # with Calculator already in front the planner rightly does nothing, and there would be no route to save
 out=$("$BIN" send '{"cmd":"ask","text":"Open the Calculator app"}')
-check "local model opens an app" "$out" '"status":"done"'
+check "a plain request opens an app" "$out" '"status":"done"'
+check "and no model was asked for it" "$(grep -c '"do":"instant"' "$GLIDE_HOME"/log/*.jsonl)" "1"
+check "the request is in the Activity list" "$(cat "$GLIDE_HOME/history.jsonl")" '"asked":"Open the Calculator app"'
 sleep 1; check "Calculator is running" "$(pgrep -x Calculator >/dev/null && echo yes)" "yes"
 check "saving the route with a slot" "$("$BIN" send '{"cmd":"save_recipe","name":"open app","trigger":"open the {name} app"}')" '"status":"ok"'
 plans=$(grep -c '"do":"plan"' "$GLIDE_HOME"/log/*.jsonl)

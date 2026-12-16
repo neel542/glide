@@ -27,6 +27,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     @Published var last = ""  // the last line Glide showed, repeated in the window
     @Published var status = Status()
     @Published var typing = ""  // what is in the window's request box
+    @Published var pane = "activity" { didSet { fit() } }  // which half of the window shows: what Glide did, or its settings
+    var busy = 0  // requests being worked on or waiting their turn
     @Published var overheard = ""  // the last thing the waiting microphone heard, shown in the window while it is open and kept nowhere else
     var settling = 0  // goes up each time the microphone changes under the wait for the name
     var window: NSWindow?
@@ -66,9 +68,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         pilot.say = { [unowned self] text in DispatchQueue.main.async { self.speak(text) } }
         // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
         if testCopy { pilot.apiKey = { nil } }
+        pilot.history = History(file: support.appendingPathComponent("history.jsonl"))
         self.pilot = pilot
 
-        let work = work, log = log!
+        let work = work
         do {
             try serve(path: socketPath) { msg in
                 // Claude's twice-a-second check for work must not wait behind a running task
@@ -83,6 +86,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 }
                 if cmd == "window" {  // opens the window, or with "png" draws it into that file without showing it, for checks
                     let png = msg["png"] as? String
+                    if let pane = msg["pane"] as? String { DispatchQueue.main.sync { MainActor.assumeIsolated { self.pane = pane } } }
                     if let text = msg["hud"] as? String, let png {  // the overlay with this text instead, drawn the same way
                         let tiff = DispatchQueue.main.sync { MainActor.assumeIsolated { HUD.preview(.acting, text: text, steps: [], done: 0, size: CGSize(width: 900, height: 260)).tiffRepresentation } }
                         let ok = (try? tiff.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }?.write(to: URL(fileURLWithPath: png))) != nil
@@ -114,13 +118,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                         return ["status": "ok", "on": self.config.wake, "running": w.running, "blocks": w.blocks, "level": w.level, "room": w.room]
                     } }
                 }
-                let reply = cmd == "next_request" ? pilot.poll() : work.sync { pilot.command(msg) }
-                // what the menu's cost line is built from: the size of everything handed to Claude
-                if ["screen", "run", "next_request"].contains(cmd), reply["status"] as? String != "none",
-                   let size = try? JSONSerialization.data(withJSONObject: reply).count {
-                    log.write(["do": "sent", "chars": size])
-                }
-                return reply
+                return cmd == "next_request" ? pilot.poll() : work.sync { pilot.command(msg) }
             }
         } catch {
             log.write(["do": "socket", "status": "error", "detail": error.localizedDescription])
@@ -173,7 +171,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [unowned self] _ in
             MainActor.assumeIsolated { if self.window?.isVisible == true { self.refresh() } }
         }
-        if !testCopy { openWindow() }
+        // Started by a person, the window opens. Started with --background (a restart after an update), it stays out of the way.
+        if !testCopy, !CommandLine.arguments.contains("--background") { openWindow() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -226,17 +225,44 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         s.claude = pilot.claudeConnected
         s.accessibility = AXIsProcessTrusted()
         s.microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        s.memory = "\(freeGB()) of \(ProcessInfo.processInfo.physicalMemory >> 30) GB"
-        s.today = today(hasKey: s.hasKey)
+        s.sight = CGPreflightScreenCaptureAccess()
+        let rows = pilot.history?.recent() ?? []
+        let iso = ISO8601DateFormatter(), clock = DateFormatter()
+        clock.dateFormat = "d MMM, h:mm a"
+        var spent = 0.0
+        s.entries = rows.enumerated().map { i, e in
+            let ms = e["ms"] as? Int ?? 0, usd = e["usd"] as? Double, at = (e["t"] as? String).flatMap(iso.date)
+            if let usd, let at, Calendar.current.isDateInToday(at) { spent += usd }
+            return Entry(id: rows.count - i, time: at.map(clock.string) ?? "", asked: e["asked"] as? String ?? "", said: e["said"] as? String ?? "",
+                         by: e["by"] as? String ?? "", status: e["status"] as? String ?? "",
+                         took: (ms < 1000 ? "\(ms) ms" : String(format: "%.1f s", Double(ms) / 1000)) + (usd.map { String(format: "  $%.4f", $0) } ?? ""),
+                         steps: (e["steps"] as? [String] ?? []).joined(separator: "  \u{2192}  "))
+        }
+        s.spentToday = spent
         status = s
-        // the window is as tall as what it shows: a third line under Today (what the API key spent) adds a row
-        let height = 640 + 37 * CGFloat(max(0, s.today.count - 2))
-        if let w = window, w.contentLayoutRect.height != height, w.contentView?.frame.height != height { w.setContentSize(NSSize(width: 920, height: height)) }
+        fit()
         let brain = pilot.brain
         DispatchQueue.global().async {  // asks LM Studio, which takes half a second when it is not running
             let models = brain.models()
             DispatchQueue.main.async { MainActor.assumeIsolated { if self.status.models != models { self.status.models = models } } }
         }
+    }
+
+    /// The window is as tall as what it shows: the list gets room, the settings only their rows. Its top edge stays where it is.
+    func fit() {
+        guard let w = window else { return }
+        var height: CGFloat = 640
+        if pane == "settings" {
+            // a section is a 47 point heading and 37 points a row
+            let left = 94 + 37 * CGFloat(8 + (config.wake && !overheard.isEmpty ? 1 : 0) + (status.hasKey ? 1 : 0))
+            let off = CGFloat([status.accessibility, status.microphone, status.sight].filter { !$0 }.count)
+            height = 182 + max(left, 319 + (off > 0 ? 47 + 37 * off : 0))
+        }
+        var f = w.frame
+        guard abs(f.height - height) > 1 else { return }
+        f.origin.y += f.height - height
+        f.size.height = height
+        w.setFrame(f, display: true, animate: w.isVisible)
     }
 
     /// The one line at the top of the window: what Glide is doing, or what it needs before it can do anything.
@@ -287,6 +313,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// One request, however it arrived: spoken on the talk key, spoken after the name, or typed in the window.
     func ask(_ text: String) {
         armedUntil = .distantPast
+        // A new request replaces the one in hand, and "stop" only ends it.
+        if busy > 0 || shown == .thinkingClaude { pilot.cancel() }
+        if Pilot.isStop(text) {
+            let pilot = pilot!
+            work.async { pilot.forgetQuestion() }
+            return flash("Stopped.")
+        }
         // Asked with Glide's own window in front: the request is about the app behind it, so that app comes back first.
         let back = NSApp.isActive
         if back {  // the window steps aside and the app behind it comes forward. Never NSApp.hide: that hides the overlay too.
@@ -295,10 +328,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         }
         show(.thinkingLocal, text)
         let pilot = pilot!
+        busy += 1
         work.asyncAfter(deadline: .now() + (back ? 0.4 : 0)) {
             let reply = pilot.handle(text)
-            guard reply["status"] as? String == "ask_user", let question = reply["say"] as? String else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { if self.config.wake { self.arm(question, for: 20) } } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self.busy -= 1
+                if reply["status"] as? String == "ask_user", let question = reply["say"] as? String, self.config.wake { self.arm(question, for: 20) }
+            } }
         }
     }
 
@@ -595,34 +631,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         add(hasKey ? "Claude API key: set" : "Claude API key: not set").submenu = key
         menu.addItem(.separator())
 
-        add(AXIsProcessTrusted() ? "Accessibility: on" : "Accessibility: off. Click to turn on", AXIsProcessTrusted() ? nil : #selector(allowAccessibility))
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        add(mic ? "Microphone: on" : "Microphone: off. Click to turn on", mic ? nil : #selector(allowMicrophone))
-        let sight = CGPreflightScreenCaptureAccess()
-        add(sight ? "Screen Recording: on" : "Screen Recording: off (only for finding things by sight)", sight ? nil : #selector(allowScreen))
-        for line in today(hasKey: hasKey) { add(line) }
-        add("Claude Code: \(pilot.claudeConnected ? "connected" : "not connected")")
-        add("Memory free: \(freeGB()) of \(ProcessInfo.processInfo.physicalMemory >> 30) GB")
-        menu.addItem(.separator())
+        // a permission is only mentioned while it is off
+        let before = menu.items.count
+        if !AXIsProcessTrusted() { add("Accessibility is off. Click to turn on", #selector(allowAccessibility)) }
+        if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { add("Microphone is off. Click to turn on", #selector(allowMicrophone)) }
+        if !CGPreflightScreenCaptureAccess() { add("Screen Recording is off (for looking at pictures and games). Click to turn on", #selector(allowScreen)) }
+        if menu.items.count > before { menu.addItem(.separator()) }
 
         add(recorder.isRecording ? "Stop teaching" : "Teach a task", #selector(teach))
         add("Recipes (\(pilot.recipes.all.count))", #selector(reveal), value: "recipes.json")
-        add("Settings file", #selector(reveal), value: "config.json")
-        add("Activity log", #selector(reveal), value: "log")
         menu.addItem(.separator())
         add("Quit Glide", #selector(quit))
-    }
-
-    /// Today's use in plain lines: what ran free on this Mac, what went to Claude Code, and what the API key spent.
-    func today(hasKey: Bool) -> [String] {
-        let today = log.today()
-        let count = { (kind: String) in today.filter { $0["do"] as? String == kind }.count }
-        let sent = today.filter { $0["do"] as? String == "sent" }.reduce(0) { $0 + ($1["chars"] as? Int ?? 0) }
-        // about 4 characters to a token; Claude Code's own fixed overhead is not visible from here
-        let onKey = today.filter { $0["do"] as? String == "hand_off" && $0["to"] as? String == "api" }.count
-        return ["Today on this Mac, free: \(count("plan")) plans, \(count("recipe")) recipes replayed",
-                "Today with Claude Code: \(count("hand_off") - onKey) tasks, about \(sent / 4000)k tokens"]
-            + (hasKey || onKey > 0 ? [Claude.spent(today)] : [])
     }
 
     /// Every line of the menu, built by the same code that runs when it is opened.
@@ -746,23 +765,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     @objc func allowScreen() { CGRequestScreenCaptureAccess() }
 
+    func clearHistory() {
+        pilot.history?.clear()
+        refresh()
+    }
+
     @objc func reveal(_ sender: NSMenuItem) { showFile(sender.representedObject as? String ?? "") }
 
     func showFile(_ name: String) { NSWorkspace.shared.activateFileViewerSelecting([support.appendingPathComponent(name)]) }
 
     @objc func quit() { NSApp.terminate(nil) }
 
-    /// Memory the Mac can hand out right now without pushing anything to disk, in whole GB.
-    func freeGB() -> Int {
-        var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
-        let ok = withUnsafeMutablePointer(to: &stats) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) }
-        }
-        guard ok == KERN_SUCCESS else { return 0 }
-        let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count) + UInt64(stats.purgeable_count)
-        return Int((pages * UInt64(vm_kernel_page_size)) >> 30)  // the brackets matter: >> binds tighter than * in Swift
-    }
 }
 
 /// A menu-bar app has no Edit menu, which is where Command-V comes from. Without this, a key could not be pasted in.

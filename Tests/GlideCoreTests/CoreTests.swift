@@ -249,16 +249,6 @@ import Testing
     #expect(Claude.save(nil, service: service))  // removing a key that is not there is not a failure
 }
 
-@Test func theMenuAddsUpWhatTheKeySpent() {
-    let log: [[String: Any]] = [
-        ["do": "claude_api", "model": "claude-opus-5-5", "in": 1_000_000, "out": 100_000], ["do": "plan"],
-        ["do": "claude_api", "model": "claude-sonnet-5-5", "in": 500_000, "out": 0],
-    ]
-    #expect(Claude.spent(log) == "Today on your API key: 2 calls, 1500000 tokens in, 100000 out, about $7.000")
-    // a model with no listed price still shows its tokens, and no made-up dollars
-    #expect(Claude.spent([["do": "claude_api", "model": "some-new-model", "in": 10, "out": 5]]) == "Today on your API key: 1 call, 10 tokens in, 5 out")
-}
-
 @Test func aHardTaskGoesToClaudeOnTheKeyOnlyWhenAllowed() throws {
     // Both models are canned replies here, so nothing reaches the network and nothing is clicked.
     let passItOn = #"{"actions":[{"do":"hand_off","why":"too hard"}],"say":"","done":true}"#
@@ -269,6 +259,7 @@ import Testing
     var sent: [URLRequest] = []
     var pilot: Pilot!
     var localUp = true
+    var local = passItOn
     func ask(_ mode: String, key: String?, claude: (status: Int, body: [String: Any]) = (200, done)) -> [String: Any] {
         var c = Config()
         c.brain = mode
@@ -279,12 +270,13 @@ import Testing
             sent.append(req)
             let cloud = req.url?.host == "api.anthropic.com"
             if !cloud, !localUp { return (nil, 0, URLError(.cannotConnectToHost)) }
-            let body: [String: Any] = cloud ? claude.body : ["choices": [["message": ["content": passItOn]]]]
+            let body: [String: Any] = cloud ? claude.body : ["choices": [["message": ["content": local]]]]
             return (try? JSONSerialization.data(withJSONObject: body), cloud ? claude.status : 200, nil)
         }
         sent = []
         pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
         pilot.apiKey = { key }
+        pilot.history = History(file: dir.appendingPathComponent("history.jsonl"))
         return pilot.handle("book the flight")
     }
     func toClaude() -> [URLRequest] { sent.filter { $0.url?.host == "api.anthropic.com" } }
@@ -308,6 +300,10 @@ import Testing
     let cost = pilot.log.today().first { $0["do"] as? String == "claude_api" }
     #expect(cost?["in"] as? Int == 1200 && cost?["out"] as? Int == 90 && cost?["model"] as? String == "claude-opus-5-5")
     #expect(!pilot.log.today().contains { "\($0)".contains("test-key") })
+    // the Activity list gets one line for it: what was asked, the answer, who did it and what it cost
+    let line = try #require(pilot.history?.recent().first)
+    #expect(pilot.history?.recent().count == 1 && line["asked"] as? String == "book the flight" && line["said"] as? String == "All done.")
+    #expect(line["by"] as? String == "Claude, on your key" && abs((line["usd"] as? Double ?? 0) - 0.0066) < 1e-9)
 
     // Claude only: straight to Claude, the local model is not asked.
     r = ask("claude", key: "test-key")
@@ -316,6 +312,20 @@ import Testing
     // Local only: nothing leaves this Mac, key or no key.
     r = ask("local", key: "test-key")
     #expect(r["status"] as? String == "error" && toClaude().isEmpty)
+    // the local model was told once that nobody else can take it, and the task ended the second time it passed it on
+    #expect(sent.count == 2 && String(decoding: sent[1].httpBody ?? Data(), as: UTF8.self).contains("nobody to hand this to"))
+    // a follow-up carries the exchange before it to the local model
+    sent = []
+    _ = pilot.handle("and the hotel too")
+    let followUp = String(decoding: sent.first?.httpBody ?? Data(), as: UTF8.self)
+    #expect(followUp.contains("User: book the flight") && followUp.contains("You: That needs Claude"))
+
+    // The same steps on the same screen are told to the planner once, then end the task: no loop of twenty rounds.
+    local = #"{"actions":[{"do":"note","text":"still here"}],"say":"","done":false}"#
+    r = ask("local", key: nil)
+    #expect(r["status"] as? String == "error" && said(r) == "I could not finish that." && sent.count == 3)
+    #expect(String(decoding: sent[2].httpBody ?? Data(), as: UTF8.self).contains("changed nothing on screen"))
+    local = passItOn
 
     // No key: nothing is sent, and the reply says how to add one.
     r = ask("auto", key: nil)
@@ -338,6 +348,10 @@ import Testing
     giveUp["content"] = [["type": "text", "text": passItOn]]
     r = ask("claude", key: "test-key", claude: (200, giveUp))
     #expect(said(r) == "Claude could not do this one: too hard" && toClaude().count == 1)
+    // what was said before stays on this Mac: a follow-up that goes to Claude does not carry it
+    sent = []
+    _ = pilot.handle("and the hotel too")
+    #expect(toClaude().count == 1 && !String(decoding: sent[0].httpBody ?? Data(), as: UTF8.self).contains("User: book the flight"))
 }
 
 @Test func theNameStartsARequestAndNothingElseDoes() {
@@ -436,12 +450,34 @@ import Testing
     #expect(go("Open Chrome") == "Google Chrome")
     #expect(go("hey, can you open the calculator app please") == nil)  // a comma after "hey" is not this simple; the model takes it
     #expect(go("can you open the calculator app please") == "Calculator")
-    #expect(go("go to github.com") == "https://github.com")
+    #expect(go("go to github.com") == "https://github.com" && go("go to Chrome") == "Google Chrome")
+    // a name that is a Mac app and a web service: "open" means the app, "go to" is left to the model, which sees what is in front
+    #expect(Pilot.instant("open calendar", apps: apps + ["Calendar"])?["name"] as? String == "Calendar" && Pilot.instant("go to calendar", apps: apps + ["Calendar"]) == nil)
     #expect(go("open https://example.com/a?b=1") == "https://example.com/a?b=1")
     #expect(go("google best air fryer india") == "https://www.google.com/search?q=best%20air%20fryer%20india")
     #expect(go("search for lofi music on youtube") == "https://www.youtube.com/results?search_query=lofi%20music")
+    // the window in front, the page and a screenshot are fixed phrases too
+    func act(_ s: String) -> String? { Pilot.instant(s, apps: apps).map { "\($0["do"] ?? "") \(($0["to"] ?? $0["keys"] ?? "") as? String ?? "")" } }
+    #expect(act("go full screen") == "window full_screen" && act("Minimize this") == "window minimize" && act("minimize every other app") == "window hide_others")
+    #expect(act("scroll down") == "key pagedown" && act("take a screenshot") == "screenshot ")
+    #expect(Pilot.isStop("Stop.") && Pilot.isStop("never mind") && Pilot.isStop("get rid of this task") && !Pilot.isStop("stop the recording in OBS"))
     // not that simple: these go to the model
-    for hard in ["open notes from the meeting", "open WhatsApp", "search for Mummy", "open the latest email from Meera", "open Chrome and go to Gmail", "start four new Chrome windows"] {
+    for hard in ["close the window with the invoice", "scroll down to the comments", "open notes from the meeting", "open WhatsApp", "search for Mummy", "open the latest email from Meera", "open Chrome and go to Gmail", "start four new Chrome windows"] {
         #expect(Pilot.instant(hard, apps: apps) == nil, "\(hard)")
     }
+}
+
+@Test func returnInASearchFieldOnlySearches() {
+    // on a mail site Return sends from any box, so it asks first; the search field is the one box there that only searches
+    let c = Config()
+    let press: [String: Any] = ["do": "key", "keys": "Return"]
+    #expect(Agent.judge(press, element: nil, focusedRole: "searchfield", app: "Google Chrome", host: "mail.google.com", config: c) == .allow)
+    #expect(Agent.judge(press, element: nil, focusedRole: "textfield", app: "Google Chrome", host: "mail.google.com", config: c) != .allow)
+    // moving a window is free, except in an app set to view-only
+    var strict = c
+    strict.levels["Notes"] = "look"
+    #expect(Agent.judge(["do": "window", "to": "minimize"], element: nil, focusedRole: nil, app: "Calculator", host: nil, config: c) == .allow)
+    #expect(Agent.judge(["do": "window", "to": "close"], element: nil, focusedRole: nil, app: "Notes", host: nil, config: strict) != .allow)
+    // a secret is as private pasted as typed
+    #expect(Agent.judge(["do": "paste", "text": "my password is hunter2-Xy9"], element: ("textarea", "Message", false), focusedRole: nil, app: "Slack", host: nil, config: c) != .allow)
 }

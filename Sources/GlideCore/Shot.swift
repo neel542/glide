@@ -4,7 +4,8 @@ import ScreenCaptureKit
 /// A picture of the main display for the button-finder, used only when the element list does not have the thing.
 public enum Shot {
     /// PNG of the main display, 1024 pixels on the long side (the size the button-finder scored 10 of 10 at), and the display's size in points.
-    public static func main() throws -> (png: Data, size: CGSize) {
+    /// With `full` the picture is the display's own size instead, for a screenshot the person keeps.
+    public static func main(full: Bool = false) throws -> (png: Data, size: CGSize) {
         // asked without prompting: turning Screen Recording on is the owner's choice
         guard CGPreflightScreenCaptureAccess() else {
             throw Fail("Screen Recording is off for Glide, so it cannot look for things by sight. Turn it on in System Settings, Privacy & Security, Screen Recording.")
@@ -22,14 +23,14 @@ public enum Shot {
                     throw Fail("no display to capture")
                 }
                 size = CGSize(width: display.width, height: display.height)
-                let cfg = SCStreamConfiguration()
-                let scale = 1024.0 / Double(max(display.width, display.height))
-                cfg.width = Int(Double(display.width) * scale)
-                cfg.height = Int(Double(display.height) * scale)
-                cfg.showsCursor = false
                 // Glide's own overlay is left out: its step text ("click Send") must never be mistaken for a button
                 let mine = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
                 let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
+                let cfg = SCStreamConfiguration()
+                let scale = full ? Double(filter.pointPixelScale) : 1024.0 / Double(max(display.width, display.height))
+                cfg.width = Int(Double(display.width) * scale)
+                cfg.height = Int(Double(display.height) * scale)
+                cfg.showsCursor = false
                 image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
             } catch {
                 failure = error

@@ -88,6 +88,20 @@ public final class Agent {
     private var fullScreenLeft: [AXUIElement] = []  // the browser windows that tiling took out of full screen
     private var moved = false  // a step just opened an app or a link, so the screen that was read is no longer the one in front
     private var movedSite: String?
+    private var picture: Data?  // what a "look" step saw, for the next plan only
+    private let stopLock = NSLock()
+    private var stopNow = false
+    /// Set from any thread to end the task in hand before its next step.
+    public var cancelled: Bool {
+        get { stopLock.lock(); defer { stopLock.unlock() }; return stopNow }
+        set { stopLock.lock(); stopNow = newValue; stopLock.unlock() }
+    }
+
+    /// The picture a "look" step took, handed over once.
+    public func takePicture() -> Data? {
+        defer { picture = nil }
+        return picture
+    }
 
     public init(config: Config, log: Log, confirm: @escaping (Ask) -> Bool) {
         self.config = config
@@ -118,7 +132,10 @@ public final class Agent {
         for a in actions {
             var r: [String: Any] = ["do": a["do"] as? String ?? "?", "app": screen.appName]
             let t0 = CFAbsoluteTimeGetCurrent()
-            if config.stopOnTouch, idle() <= t0 - since {
+            if cancelled {
+                status = "cancelled"
+                r["detail"] = "a new request took over"
+            } else if config.stopOnTouch, idle() <= t0 - since {
                 status = "interrupted"
                 r["detail"] = "you used the mouse or keyboard, so Glide stopped"
             } else {
@@ -150,13 +167,16 @@ public final class Agent {
         switch a["do"] as? String {
         case "click":
             v = config.askBeforeCommit ? Guard.click(role: element?.role ?? "", label: element?.label ?? (a["target"] as? String ?? "")) : .allow
-        case "type":
+        case "window":
+            v = .allow  // moving a window changes nothing inside it; an app set to view-only is still left alone, by the check below
+        case "type", "paste":
             let text = a["text"] as? String ?? "", role = element?.role ?? ""
             v = Guard.type(text: text, role: role, secure: config.blockPasswordFields && (element?.secure ?? false))
             if case .confirm = v, !config.askBeforeSecrets { v = .allow }
         case "key":
             // in chat and mail apps Return sends from any box, so it is judged like Return in a message box
-            let role = config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
+            // (a search field is the one box there that only searches)
+            let role = focusedRole != "searchfield" && config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
             v = config.askBeforeCommit ? Guard.key(chord: a["keys"] as? String ?? "", focusedRole: role) : .allow
         case "open_url":
             v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts)
@@ -561,7 +581,8 @@ public final class Agent {
             let app = try target()
             let pid = app.processIdentifier
             let focused = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute))
-            let role = focused.flatMap { axCopy($0, kAXRoleAttribute) as? String }.map { String($0.dropFirst(2)).lowercased() }
+            // the same role names the screen list uses, so a search field is known as one
+            let role = focused.flatMap { Screen.describe($0, wantPress: false)?.role } ?? focused.flatMap { axCopy($0, kAXRoleAttribute) as? String }.map { String($0.dropFirst(2)).lowercased() }
             _ = try gate(a, "Press \(keys)", focusedRole: role, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
             let w = Watch(pid)
             chord(code, flags, pid: pid)
@@ -609,6 +630,71 @@ public final class Agent {
             _ = try openTiled(pages)
             (moved, movedSite) = (true, nil)
             return ["pages": pages.count]
+
+        case "paste":
+            try needTrust()
+            guard let text = a["text"] as? String else { throw Fail("paste needs \"text\"") }
+            let app = try target()
+            let pid = app.processIdentifier
+            let under = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)).flatMap { Screen.describe($0, wantPress: false) }
+            let verdict = try gate(a, "Paste \"\(text.prefix(60))\"", element: under, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
+            // Pasting never presses Return, so rows and lines go in without sending anything.
+            // shortcut: only plain text on the clipboard is put back afterwards, keep every type once someone loses a copied picture this way
+            let board = NSPasteboard.general
+            let kept = board.string(forType: .string)
+            board.clearContents()
+            board.setString(text, forType: .string)
+            let w = Watch(pid)
+            if let v = Keys.parse("cmd+v") { chord(v.code, v.flags, pid: pid) }
+            let r = w.settle()
+            board.clearContents()
+            if let kept { board.setString(kept, forType: .string) }
+            return r.merging(["text": verdict == .allow ? text : "[withheld]"]) { $1 }
+
+        case "window":
+            try needTrust()
+            let app = try target()
+            let pid = app.processIdentifier, name = app.localizedName ?? "the app in front"
+            guard let to = a["to"] as? String else { throw Fail("window needs \"to\"") }
+            _ = try gate(a, "Change the \(name) window", app: name, host: pid == screen.pid ? screen.host : nil)
+            if to == "hide_others" {
+                // Glide itself stays: hiding it would hide the overlay too
+                let keep = [pid, ProcessInfo.processInfo.processIdentifier]
+                for other in NSWorkspace.shared.runningApplications where other.activationPolicy == .regular && !keep.contains(other.processIdentifier) { other.hide() }
+                return ["to": to]
+            }
+            guard let window = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)) ?? Agent.windows(of: pid).first else {
+                throw Fail("\(name) has no window open")
+            }
+            let w = Watch(pid)
+            let answer: AXError
+            switch to {
+            case "full_screen", "leave_full_screen":
+                answer = AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, to == "full_screen" ? kCFBooleanTrue : kCFBooleanFalse)
+            case "minimize":
+                answer = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            case "close":
+                guard let close = axElement(axCopy(window, kAXCloseButtonAttribute)) else { throw Fail("that window has no close button") }
+                answer = AXUIElementPerformAction(close, kAXPressAction as CFString)
+            default:
+                throw Fail("window \"to\" is one of full_screen, leave_full_screen, minimize, close, hide_others")
+            }
+            guard answer == .success else { throw Fail("the \(name) window did not take that") }
+            return w.settle(first: 0.8).merging(["to": to]) { $1 }
+
+        case "note":
+            // nothing happens on screen: the text rides along in what was done, so the planner still has it on the next screen
+            return ["text": a["text"] as? String ?? ""]
+
+        case "look":
+            picture = try Shot.main().png
+            return ["tier": "vision"]
+
+        case "screenshot":
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: ".")
+            let file = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].appendingPathComponent("Glide \(stamp).png")
+            try Shot.main(full: true).png.write(to: file)
+            return ["file": file.lastPathComponent]
 
         case "wait_for":
             // a page load goes quiet between bursts, so this waits for a longer silence, or for the page to say it is done
