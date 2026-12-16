@@ -80,8 +80,8 @@ public final class Agent {
     }
     /// Finds a described thing by sight when it is not in the element list. Set once vision is available.
     public var locate: ((String) throws -> CGPoint)?
-    /// Called just before a step acts, with where it will act (screen points) and what on. For the overlay.
-    public var onTarget: ((CGRect?, String) -> Void)?
+    /// Called just before a step acts, with where it will act (screen points), what on, and the kind of step: click, type or point. For the overlay.
+    public var onTarget: ((CGRect?, String, String) -> Void)?
     public var onResult: (([String: Any]) -> Void)?
     private var since = CFAbsoluteTimeGetCurrent()
     private var lastMoves: [[Int32]] = []  // what Accessibility answered when windows were last tiled
@@ -540,13 +540,13 @@ public final class Agent {
                 if try gate(a, "Click \(under.map { "\"\($0.label)\"" } ?? what)", element: judged, app: screen.appName, host: screen.host, unknown: under == nil) != .allow {
                     try stillThere(p, under?.label)
                 }
-                onTarget?(CGRect(origin: p, size: .zero), what)
+                onTarget?(CGRect(origin: p, size: .zero), what, "click")
                 return clickAt(p, pid: screen.pid).merging(["label": what, "tier": "vision"]) { $1 }
             }
             let el = try element(a)
             _ = try gate(a, "Click \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
             let frame = axFrame(el.ax)
-            onTarget?(frame, el.label)
+            onTarget?(frame, el.label, "click")
             let w = Watch(screen.pid)
             let t0 = CFAbsoluteTimeGetCurrent()
             var r: [String: Any] = ["label": el.label, "role": el.role, "tier": "ax"]
@@ -570,7 +570,7 @@ public final class Agent {
             guard let text = a["text"] as? String else { throw Fail("type needs \"text\"") }
             let el = try element(a)
             let verdict = try gate(a, "Type \"\(text.prefix(60))\" into \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
-            onTarget?(axFrame(el.ax), el.label)
+            onTarget?(axFrame(el.ax), el.label, "type")
             let w = Watch(screen.pid)
             AXUIElementSetAttributeValue(el.ax, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             // web pages only notice real keystrokes; native fields take the value directly, which is faster
@@ -704,6 +704,12 @@ public final class Agent {
             }
             guard answer == .success else { throw Fail("the \(name) window did not take that") }
             return w.settle(first: 0.8).merging(["to": to]) { $1 }
+
+        case "point":
+            // nothing is touched: the overlay draws an arrow to the element, so the person sees where it is
+            let el = try element(a)
+            onTarget?(axFrame(el.ax), a["text"] as? String ?? el.label, "point")
+            return ["label": el.label, "role": el.role]
 
         case "note":
             // nothing happens on screen: the text rides along in what was done, so the planner still has it on the next screen

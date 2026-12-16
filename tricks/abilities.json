@@ -172,9 +172,9 @@
   "elements": [
    "e1 heading \"Bengaluru, Karnataka Weather\"",
    "e2 statictext \"As of 4:43 PM IST\"",
-   "e3 statictext \"30\u00b0\"",
+   "e3 statictext \"30°\"",
    "e4 statictext \"Fair\"",
-   "e5 statictext \"Feels like 30\u00b0\"",
+   "e5 statictext \"Feels like 30°\"",
    "e6 statictext \"Air Quality Index 90 Moderate\"",
    "e7 button \"See details\""
   ],
@@ -186,6 +186,30 @@
    },
    {
     "do": "open_url"
+   }
+  ]
+ },
+ {
+  "name": "show_me_where_it_is",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "chatgpt.com",
+  "elements": [
+   "e1 link \"New chat\"",
+   "e2 button \"Settings\"",
+   "e3 statictext \"Weekly limit 85% left\"",
+   "e4 progressindicator \"Weekly limit\"",
+   "e5 button \"Upgrade\""
+  ],
+  "request": "Draw an arrow where the weekly limit is",
+  "must": [
+   {
+    "do": "point"
+   }
+  ],
+  "bad": [
+   {
+    "do": "click"
    }
   ]
  }

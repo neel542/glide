@@ -34,6 +34,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     var window: NSWindow?
     var lastApp: NSRunningApplication?  // the app in front before Glide's own window: the one a request is about
     var armedUntil = Date.distantPast  // after the name alone, or a question from Glide, the next thing said is the request
+    private var asked = ""  // the request in hand, shown small above its answer
+    private var arrowUntil = Date.distantPast
     let testCopy = ProcessInfo.processInfo.environment["GLIDE_HOME"] != nil
     var changes = 0  // goes up whenever the overlay changes, so a delayed hide only acts if nothing happened since
 
@@ -61,10 +63,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             answered.wait()
             return yes
         }
-        agent.onTarget = { [unowned self] rect, label in DispatchQueue.main.async { self.hud.point(at: rect, label: label) } }
+        agent.onTarget = { [unowned self] rect, label, kind in DispatchQueue.main.async {
+            switch kind {
+            case "type": self.hud.typing(in: rect, label: label)
+            case "point":
+                guard let rect else { return }
+                self.hud.arrow(to: rect, label: label)
+                self.arrowUntil = Date() + 4  // the overlay stays until the arrow has faded
+            default: self.hud.point(at: rect, label: label)
+            }
+        } }
         let pilot = Pilot(agent: agent, brain: Brain(config: config), recipes: Recipes(file: support.appendingPathComponent("recipes.json")), log: log)
         pilot.onState = { [unowned self] state, text in DispatchQueue.main.async { self.show(state, text) } }
-        pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async { self.hud.steps(lines, done: done) } }
+        pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async {
+            if done > 0 { self.hud.typingDone() }  // a step just ended: if it was typing, its mark goes
+            self.hud.steps(lines, done: done)
+        } }
+        pilot.onDone = { [unowned self] in DispatchQueue.main.async { self.hud.finish() } }
         pilot.say = { [unowned self] text in DispatchQueue.main.async { self.speak(text) } }
         // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
         if testCopy { pilot.apiKey = { nil } }
@@ -117,6 +132,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                         let w = self.voice.waiting
                         return ["status": "ok", "on": self.config.wake, "running": w.running, "blocks": w.blocks, "level": w.level, "room": w.room]
                     } }
+                }
+                if cmd == "ask", let text = msg["text"] as? String {  // asked over the socket: its answer shows under the request, as a typed one does
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.asked = text; self.hud.question("") } }
                 }
                 return cmd == "next_request" ? pilot.poll() : work.sync { pilot.command(msg) }
             }
@@ -327,6 +345,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             window?.orderOut(nil)
             if !(lastApp.map { !$0.isTerminated && $0.activate() } ?? false) { NSApp.deactivate() }
         }
+        asked = text
+        hud.question("")
         show(.thinkingLocal, text)
         let pilot = pilot!
         busy += 1
@@ -465,17 +485,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         case .acting:
             set(.acting)
         case .stopped:
+            hud.question(asked)
             if shown == .idle { set(.waiting) }  // something must be on screen to show the reason on
             set(.stopped)
         case .idle:
             if text.isEmpty { return set(.idle) }
+            hud.question(asked)  // the answer reads apart from what was asked
             if shown == .idle { set(.acting) }
-            hide(after: hud.readTime)  // long enough to read the last line, or a whole written answer
+            hide(after: max(hud.readTime, arrowUntil.timeIntervalSinceNow))  // long enough to read the last line, or a whole written answer
         }
     }
 
     func flash(_ text: String) {
         changes += 1
+        hud.question("")
         hud.steps([], done: 0)
         hud.text(text)
         last = text

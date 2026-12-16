@@ -48,6 +48,7 @@ public final class Brain {
     - {"do": "open_tiled", "urls": "<two to six urls separated by spaces>"}  (each page in its own browser window, all side by side as equal tiles)
     - {"do": "open_app", "name": "<app name>"}
     - {"do": "window", "to": "<full_screen, leave_full_screen, minimize, close or hide_others>"}  (the window in front; hide_others hides every other app)
+    - {"do": "point", "id": "<element id>", "text": "<two or three words>"}  (touches nothing: draws an arrow to it, for "show me where X is")
     - {"do": "note", "text": "<facts to remember>"}
     - {"do": "look"}
     - {"do": "screenshot"}  (saves a picture of the screen to the Desktop)
@@ -95,7 +96,7 @@ public final class Brain {
             "type": "array",
             "items": ["anyOf": [
                 step("click", ["id"]), step("click", ["target"]), step("type", ["id", "text"]), step("paste", ["text"]), step("key", ["keys"]),
-                step("open_url", ["url"]), step("open_tiled", ["urls"]), step("open_app", ["name"]), step("window", ["to"]), step("note", ["text"]),
+                step("open_url", ["url"]), step("open_tiled", ["urls"]), step("open_app", ["name"]), step("window", ["to"]), step("point", ["id", "text"]), step("note", ["text"]),
                 step("look", []), step("screenshot", []), step("wait_for", ["what"]), step("ask_user", ["question"]), step("hand_off", ["why"]),
             ]],
         ]

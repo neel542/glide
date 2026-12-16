@@ -47,6 +47,7 @@ private let tools: [[String: Any]] = [
         {"do":"paste","text":"a\tb\nc\td"} (at the cursor; tabs and new lines fill a table, and it never presses Return)
         {"do":"open_tiled","urls":"https://a https://b"} (two to six pages, a browser window each, side by side)
         {"do":"window","to":"full_screen | leave_full_screen | minimize | close | hide_others"}  {"do":"screenshot"} (saved to the Desktop)
+        {"do":"point","id":"e7","text":"two or three words"} (touches nothing: draws an arrow to it, to show the person where it is)
         Prefer open_url and keyboard shortcuts; use ids from the latest get_screen; use "target" only when there is no id. \
         Pass the user's own words as "request". Result status: done, denied, declined, ask_user, error, interrupted, cancelled or busy, \
         with one result per step. "denied" or "declined" means the human or a safety rule said no, and "cancelled" that they said stop: \

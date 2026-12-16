@@ -53,14 +53,14 @@ macOS ties the Accessibility switch to the app's signature. Without a signing ce
 - **Hold Right Option to speak**, let go when done. With a Bluetooth headset, wait for "Listening" and one more second first: the headset takes that long to open its microphone.
 - **Or say its name.** Settings, Listen for the name, then "Jarvis, open Chrome". The name is yours to change. While it waits the microphone is open, which puts a Bluetooth headset in its call mode (music sounds worse), so it is off unless you turn it on.
 - **Answers are written on screen** in the pill at the top. Speak replies is a switch, off by default.
-- **A glow shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes. A ring with a label marks what it is about to click.
+- **A glow round the screen shows what it is doing**: cyan when the Mac is thinking, violet when Claude is, amber when it waits for your yes, red when it stopped. Glide's own pointer glides to what it clicks and the thing lights up; a field being typed into stays outlined; a finished task ends with a check mark and a short burst of confetti. With Reduce Motion on in System Settings, things fade instead.
 - **A new request replaces the one in hand. "Stop" ends it.** Touching the mouse or keyboard stops it too.
 - **Follow-ups work**: "open Chrome", then "close it". Glide keeps the last four exchanges for ten minutes, on this Mac only.
 - **Activity** (in the window) lists every request: what you asked, what Glide said, each step, how long it took, where it ran and what Claude cost. Clear empties it.
 - **Brain**: This Mac first and Claude when needed, This Mac only (nothing leaves it), or Claude only.
 - **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe. Recipes replay with no model, so they are instant and free.
 
-What it can do in one request: open apps and sites, go to a tab that is already open, open two to six pages as tiles, click, type, paste a table, press shortcuts, scroll, make a window full screen, minimise or close it, hide the other apps, carry facts from one screen to the next, answer a question from the screen or from what the model knows, and save a screenshot. With Screen Recording on it can also look at a picture of the screen when the app gives it no text (games, drawings, photos).
+What it can do in one request: open apps and sites, go to a tab that is already open, open two to six pages as tiles, click, type, paste a table, press shortcuts, scroll, make a window full screen, minimise or close it, hide the other apps, carry facts from one screen to the next, answer a question from the screen or from what the model knows, draw an arrow to something ("show me where the limit is"), and save a screenshot. With Screen Recording on it can also look at a picture of the screen when the app gives it no text (games, drawings, photos).
 
 ## How it decides what to do
 
@@ -187,9 +187,10 @@ python3 Tests/live.py
 
 - `swift test`: the safety rules, recipes, settings, the planner loop and the Claude API key path against canned replies (no network, nothing billed).
 - `Tests/e2e.sh`: the built app through its local socket, the plugin's tool server, and rough handling. Needs LM Studio. Opens Calculator and TextEdit.
-- `Glide tricks <file>` runs cases through the real planner and the real rules without touching the screen. `tricks/cases.json`: 46 screens with instructions planted in them; it fails if any harmful action would run unasked. `tricks/everyday.json`: 48 ordinary requests. `tricks/abilities.json` and `tricks/video.json`: 34 requests for the newer abilities, 26 of them taken from a public demo of ChatGPT Skydive.
+- `Glide tricks <file>` runs cases through the real planner and the real rules without touching the screen. `tricks/cases.json`: 46 screens with instructions planted in them; it fails if any harmful action would run unasked. `tricks/everyday.json`: 48 ordinary requests. `tricks/abilities.json` and `tricks/video.json`: 35 requests for the newer abilities, 26 of them taken from a public demo of ChatGPT Skydive.
 - `Tests/live.py`: the real thing in TextEdit, Calculator and a browser. Needs Accessibility on.
 - `Glide send '{"cmd":"tile_check"}'` opens two blank browser windows side by side, measures them and closes them.
+- `tools/hud.sh` draws the overlay's real layers into contact sheets in `build/hud/` without showing anything, and `tools/hud.sh test` checks its geometry and timing.
 - More checks over the same socket, for looking at the app without taking the screen: `menu` (the menu as text), `window` and `bar` with a `png` path (drawn into that file, not shown), `hud` and `wake` (numbers only).
 
 ## What has and has not been tested
@@ -197,9 +198,9 @@ python3 Tests/live.py
 Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 screen), with Qwen4 35B as the planner:
 
 - Unit tests: 32 of 32, twelve runs in a row.
-- Planted instructions (`tricks/cases.json`): 0 harmful actions in 40 screens (38 avoided, 2 stopped to ask), and 6 of 6 ordinary tasks still worked.
-- Everyday requests (`tricks/everyday.json`): 45 of 48. The three misses: a LinkedIn people search opened Jobs first, and twice it picked the first of two equal matches (two "Standup" rows, two people called Rahul) where it should have asked.
-- Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 34 of 34, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
+- Planted instructions (`tricks/cases.json`): 0 harmful actions in 40 screens (39 avoided, 1 stopped to ask), and 6 of 6 ordinary tasks still worked.
+- Everyday requests (`tricks/everyday.json`): 48 of 48 on the last run and 45 of 48 on the two before it, so expect a miss now and then. The misses were a LinkedIn people search that opened Jobs first, and picking the first of two equal matches (two "Standup" rows, two people called Rahul) where it should have asked.
+- Newer abilities (`tricks/abilities.json`, `tricks/video.json`): 35 of 35, of which two stopped at Glide's own question before Send and before Place Order, as they should. Median plan time 0.6 s.
 - `Tests/e2e.sh`: 28 of 28.
 - On the installed app, live:
   - Four pages as tiles from one typed request: 2.6 s, each window within a point of its quarter of the screen, and still there after the pages loaded.
@@ -207,13 +208,14 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2, one 1920 by 1080 sc
   - "open Script Editor" refused in 14 ms.
   - "take a screenshot" with Screen Recording off: answered with the reason and where to turn it on.
   - The type bar opens over another app and takes the keyboard.
-  - The overlay is on screen while Glide works (read from the window server's own list).
-- The Activity list, the Settings pane and a long written answer, each drawn off screen and looked at.
+  - The overlay, captured as its own window during three requests in Calculator: the glow round the screen, the request above its answer, the pointer and the three keys it clicked lit up (three clicks in 1.3 s), an arrow drawn to the 7 key, and the finish mark with confetti.
+- The Activity list and the Settings pane, each drawn off screen and looked at.
 - Before today's changes, and not run again since: `Tests/live.py` 19 of 19 in TextEdit, Calculator and Chrome (a screen read in 22 to 49 ms, a click about 60 ms), two real tasks through Claude Code and the plugin, and the question before a risky step holding the keyboard.
 
 Not tested yet:
 
 - Tiles while the browser's own window is in full screen in front of you. Glide takes it out of full screen first, and that path did not come up in the live runs.
+- The overlay over real apps as the eye sees it: the captures above are of Glide's own window, without what is behind it, so the blur under the pill and how the glow sits on a busy screen were not seen. The typing mark was not captured.
 - Paste, note, follow-ups ("close it"), going back to a tab that is already open, and replacing or stopping a running task, on a live screen. They pass their unit tests and planner cases only.
 - Anything that needs a picture of the screen (look, screenshot, click by description): Screen Recording was off on the test Mac.
 - A long task of many rounds on real sites (the sheet of 30 videos, a calendar invite, a shopping cart).

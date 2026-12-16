@@ -490,7 +490,8 @@ import Testing
     let items = ((Brain.planShape()["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any]
     let kinds = Set((items?["anyOf"] as? [[String: Any]] ?? []).compactMap { ((($0["properties"] as? [String: Any])?["do"] as? [String: Any])?["enum"] as? [String])?.first })
     let acts = ["click", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
-    let free = ["open_url", "open_tiled", "open_app", "note", "wait_for", "ask_user", "hand_off"]  // these do not: they open something else, or nothing
+    // these do not: they open something else, or nothing (point only draws on Glide's own overlay, and a blocked app has no element to point at)
+    let free = ["open_url", "open_tiled", "open_app", "point", "note", "wait_for", "ask_user", "hand_off"]
     #expect(kinds == Set(acts + free))
     for kind in acts {
         var a: [String: Any] = ["do": kind, "id": "e1", "text": "x", "keys": "a", "to": "close"]

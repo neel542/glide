@@ -13,6 +13,8 @@ public final class Pilot {
     public var history: History?
     public var onState: ((State, String) -> Void)?
     public var onSteps: (([String], Int) -> Void)?
+    /// A task ended well. For the overlay's finish mark.
+    public var onDone: (() -> Void)?
     /// Shows and speaks a line to the user.
     public var say: ((String) -> Void)?
     /// The person's own Claude API key, if they gave one. A test copy answers nil, so it can never spend their money.
@@ -77,6 +79,7 @@ public final class Pilot {
             return ["status": status, "say": ""]
         }
         onState?(state, text)
+        if status == "done" { onDone?() }
         if !text.isEmpty { say?(text) }
         record(status, text)
         return ["status": status, "say": text]
@@ -124,6 +127,7 @@ public final class Pilot {
         case "window": return "window: \((a["to"] as? String ?? "").replacingOccurrences(of: "_", with: " "))"
         case "note": return "note: \(a["text"] as? String ?? "")"
         case "look": return "look at the screen"
+        case "point": return "point at \(label ?? a["text"] as? String ?? "")"
         case "screenshot": return "save a screenshot"
         case "wait_for": return "wait for \(a["what"] as? String ?? "the app")"
         case "ask_user": return "ask you"
