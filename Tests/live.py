@@ -86,20 +86,24 @@ if "TextEdit" not in front:
     print("skip  the risky-step question (TextEdit is not in front, so no key is pressed)")
 else:
     import ctypes, threading
-    def press_return():  # a real key press, sent to whatever holds the keyboard
-        time.sleep(2)
+    def press_keys():  # real key presses, sent to whatever holds the keyboard: Return after 2 s, Escape after 4 s
         cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
         cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
         cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
         cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
-        for down in (True, False):
-            cg.CGEventPost(0, cg.CGEventCreateKeyboardEvent(None, 36, down))
-    threading.Thread(target=press_return, daemon=True).start()
+        for key in (36, 53):
+            time.sleep(2)
+            for down in (True, False):
+                cg.CGEventPost(0, cg.CGEventCreateKeyboardEvent(None, key, down))
+    before = send(cmd="screen", app="TextEdit").get("elements", "")
+    threading.Thread(target=press_keys, daemon=True).start()
     t0 = time.time()
-    r = run({"do": "open_url", "url": "https://example.org/glide-live-test"})  # not on the trusted list, so Glide must ask
+    r = run({"do": "key", "keys": "cmd+delete"})  # a shortcut that can delete, so Glide must ask first
     took = time.time() - t0
-    check("asks before an unfamiliar link, and Return means no", r["status"] == "declined", f'{r["status"]} after {took:.1f} s')
-    check("the question held the keyboard", took < 20, "" if took < 20 else "Return did not reach the question: it gave up on its own after a minute, or this terminal may not send keys")
+    check("asks before a step that can delete, and Escape means no", r["status"] == "declined", f'{r["status"]} after {took:.1f} s')
+    check("Return did not answer the question", took > 3, f"{took:.1f} s")
+    check("the question held the keyboard", took < 20 and send(cmd="screen", app="TextEdit").get("elements", "") == before,
+          "" if took < 20 else "the keys did not reach the question: it gave up on its own after a minute, or this terminal may not send keys")
 
 # 3. a web page, where browsers only hand over their page when asked
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
@@ -127,6 +131,7 @@ check("a spoken-style request works end to end", r.get("status") == "done", f'{t
 # 5. clicking by sight, only if Screen Recording is on
 r = run({"do": "open_url", "url": "https://en.wikipedia.org/wiki/Main_Page"})
 time.sleep(3)
+send(cmd="screen")  # a click by sight is only made in the app Glide last read
 r = run({"do": "click", "target": "the search box at the top of the page"})
 if "Screen Recording" in why(r):
     print("skip  clicking by sight (Screen Recording is off, which is fine)")

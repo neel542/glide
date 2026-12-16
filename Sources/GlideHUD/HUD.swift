@@ -1,6 +1,9 @@
 import AppKit
 
-public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acting, waiting, stopped }
+public enum HUDState { case idle, listening, muted, thinkingLocal, thinkingClaude, acting, waiting, stopped }
+
+/// The one button on the pill: stop while a task runs, the microphone while Glide listens, red while it is muted.
+public enum PillButton { case stop, mic, muted }
 
 /// Click-through overlay on the main screen: edge glow, top-centre pill, agent pointer and its marks.
 @MainActor public final class HUD {
@@ -27,13 +30,13 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         set { stage.ink = newValue }
     }
 
-    /// Called when the stop button is clicked. The button sits at the pill's right end while `stoppable` is on,
+    /// Called when the pill's button is clicked. The button sits at the pill's right end while there is one to show,
     /// and is the one part of the overlay that takes a click: everything else lets clicks through to the app below.
-    public var onStop: (() -> Void)?
-    public var stoppable = false {
+    public var onButton: ((PillButton) -> Void)?
+    public var button: PillButton? {
         didSet {
-            guard stoppable != oldValue else { return }
-            stage.stoppable = stoppable
+            guard button != oldValue else { return }
+            stage.stoppable = button != nil
             placeStop()
         }
     }
@@ -195,8 +198,9 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
 
     /// The stop button, level with the pill's first line. Its own small window, so the overlay itself can stay click-through.
     private func placeStop() {
-        guard stoppable, let panel, panel.isVisible, state != .idle, state != .stopped else { stopPanel?.orderOut(nil); return }
+        guard let button, let panel, panel.isVisible, state != .idle, state != .stopped else { stopPanel?.orderOut(nil); return }
         let p = stopPanel ?? makeStop()
+        (p.contentView as? PillKey)?.kind = button
         let side = 22 * stage.size
         p.setFrame(CGRect(x: panel.frame.minX + pillFrame.maxX - 11 * stage.size - side, y: panel.frame.minY + pillFrame.maxY - 22 * stage.size - side / 2,
                           width: side, height: side), display: true)
@@ -210,9 +214,9 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
         p.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.animationBehavior = .none
-        let button = StopButton()
-        button.onPress = { [weak self] in self?.onStop?() }
-        p.contentView = button
+        let key = PillKey()
+        key.onPress = { [weak self] kind in self?.onButton?(kind) }
+        p.contentView = key
         stopPanel = p
         return p
     }
@@ -235,22 +239,30 @@ public enum HUDState { case idle, listening, thinkingLocal, thinkingClaude, acti
     }
 }
 
-/// A white disc with a dark square: stop. A click lands without Glide coming to the front or taking the keyboard.
-private final class StopButton: NSView {
-    var onPress: (() -> Void)?
+/// The pill's button. Stop is a white disc with a dark square, the microphone a white disc with a dark microphone,
+/// muted a red disc with a struck-out microphone. A click lands without Glide coming to the front or taking the keyboard.
+private final class PillKey: NSView {
+    var onPress: ((PillButton) -> Void)?
+    var kind = PillButton.stop { didSet { needsDisplay = true } }
 
     override func draw(_ dirty: NSRect) {
-        NSColor(white: 1, alpha: 0.95).setFill()
+        (kind == .muted ? NSColor(srgbRed: 1, green: 0.27, blue: 0.23, alpha: 1) : NSColor(white: 1, alpha: 0.95)).setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
-        NSColor(white: 0.1, alpha: 1).setFill()
-        let s = bounds.width * 0.36
-        NSBezierPath(roundedRect: CGRect(x: bounds.midX - s / 2, y: bounds.midY - s / 2, width: s, height: s), xRadius: s * 0.22, yRadius: s * 0.22).fill()
+        let ink = kind == .muted ? NSColor.white : NSColor(white: 0.1, alpha: 1)
+        guard kind != .stop else {
+            ink.setFill()
+            let s = bounds.width * 0.36
+            return NSBezierPath(roundedRect: CGRect(x: bounds.midX - s / 2, y: bounds.midY - s / 2, width: s, height: s), xRadius: s * 0.22, yRadius: s * 0.22).fill()
+        }
+        let look = NSImage.SymbolConfiguration(pointSize: bounds.width * 0.5, weight: .semibold).applying(.init(paletteColors: [ink]))
+        guard let mic = NSImage(systemSymbolName: kind == .muted ? "mic.slash.fill" : "mic.fill", accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return }
+        mic.draw(in: CGRect(x: bounds.midX - mic.size.width / 2, y: bounds.midY - mic.size.height / 2, width: mic.size.width, height: mic.size.height))
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onPress?() }
+    override func mouseDown(with event: NSEvent) { onPress?(kind) }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { "Stop" }
-    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func accessibilityLabel() -> String? { kind == .stop ? "Stop" : kind == .mic ? "Mute" : "Unmute" }
+    override func accessibilityPerformPress() -> Bool { onPress?(kind); return true }
 }

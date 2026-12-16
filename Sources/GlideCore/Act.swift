@@ -11,6 +11,15 @@ public struct Ask {
     public let what: String  // Click "Send"
     public let why: String
     public let site: String?  // set when it is about opening a link, so "always allow" can remember the site
+
+    /// What a yes lets happen, in one word: the question is "Send it?" and its one button "Yes, send it".
+    public var verb: String {
+        if why.contains("send the message") { return "send" }
+        if why.contains("runs what") { return "run" }
+        if what.hasPrefix("Type") || what.hasPrefix("Paste") { return "type" }  // the words being typed are not what the step does
+        let t = what.lowercased()
+        return ["send", "submit", "delete", "remove", "erase", "discard", "pay", "buy", "order", "post", "publish", "open"].first { t.contains($0) } ?? "do"
+    }
 }
 
 /// Watches one app's accessibility notifications so an action can wait for the app to react instead of sleeping.
@@ -45,7 +54,7 @@ final class Watch {
     }
 
     /// Waits up to `first` seconds for the app to react, then until it has been quiet for `quiet` seconds.
-    func settle(first: Double = 0.3, quiet: Double = 0.05, limit: Double = 1.5) -> [String: Any] {
+    func settle(first: Double = 0.2, quiet: Double = 0.05, limit: Double = 1.5) -> [String: Any] {
         let t0 = CFAbsoluteTimeGetCurrent()
         while true {
             CFRunLoopRunInMode(.defaultMode, 0.005, true)
@@ -125,11 +134,24 @@ public final class Agent {
         self.confirm = confirm
     }
 
+    /// The request in hand is a question about what is on screen: it is given more of a long page, and longer sentences, than a task is.
+    public var reading = false
+    /// The request in hand speaks of tabs, so the browser's tabs are listed beside the page.
+    public var tabs = true
+    /// Clicks on listed things that follow one another in a plan go as real clicks with no wait in between (`rushing`: another follows).
+    /// Measured on a counting window: a press through accessibility plays the button's own animation, a tenth of a second each.
+    private var chained = false, rushing = false
+    private var lastFast = 0.0
+    /// The pause between the clicks of a burst. Measured on this Mac with a counting window: 300 of 300 clicks registered at every gap
+    /// tried, down to half a millisecond (1,256 a second). One millisecond leaves a browser room to keep up: about 680 a second.
+    static let clickGap: useconds_t = 1000
+
     public func read(app: String? = nil) -> [String: Any] {
         moved = false
         do {
             if let app, config.level(app: app, host: nil) == "blocked" { throw Fail("\(app) is blocked in Glide's settings") }
-            let r = try screen.snapshot(app: app)
+            var r = try screen.snapshot(app: app, reading: reading, tabs: tabs)
+            if !CGPreflightScreenCaptureAccess() { r["sight"] = false }  // Screen Recording is off: the planner is told, so it does not plan a look that cannot work
             if config.level(app: screen.appName, host: screen.host) == "blocked" {
                 let what = screen.host ?? screen.appName
                 screen.clear()
@@ -145,7 +167,10 @@ public final class Agent {
         since = CFAbsoluteTimeGetCurrent()
         var results: [[String: Any]] = []
         var status = "done"
-        for a in actions {
+        let listed = { (a: [String: Any]) in a["do"] as? String == "click" && a["id"] != nil }
+        for (i, a) in actions.enumerated() {
+            rushing = listed(a) && i + 1 < actions.count && listed(actions[i + 1])
+            chained = listed(a) && (rushing || (i > 0 && listed(actions[i - 1])))
             var r: [String: Any] = ["do": a["do"] as? String ?? "?", "app": screen.appName]
             let t0 = CFAbsoluteTimeGetCurrent()
             if cancelled {
@@ -181,8 +206,9 @@ public final class Agent {
                              app: String?, host: String?, config: Config, request: String = "") -> Verdict {
         var v: Verdict
         switch a["do"] as? String {
-        case "click":
+        case "click", "burst":
             let label = element?.label ?? (a["target"] as? String ?? "")
+            if Guard.humanCheck(label) { return .deny("This page wants to check that you are a person. That part is yours: do it, then tell me to carry on.") }
             v = config.askBeforeCommit ? Guard.click(role: element?.role ?? "", label: label) : .allow
             if config.askBeforeCommit, v == .allow, app == "System Settings" { v = Guard.protection(label: label) }
         case "window":
@@ -200,6 +226,11 @@ public final class Agent {
             if config.askBeforeCommit, app == "Mail", let k = Keys.parse(a["keys"] as? String ?? ""), k.code == Keys.parse("d")?.code,
                k.flags.contains([.maskCommand, .maskShift]) {
                 v = .confirm("In Mail this shortcut sends the message.")
+            }
+            // with the app limits off a terminal is open to Glide, and Return there runs what was typed: asked about like a send
+            if config.askBeforeCommit, let app, Config.runsCode.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame }),
+               let k = Keys.parse(a["keys"] as? String ?? ""), k.code == 36 {
+                v = .confirm("In \(app) this runs what was typed.")
             }
         case "open_url":
             v = Guard.openURL(a["url"] as? String ?? "", trusted: Config.knownSites + config.trustedHosts, named: request)
@@ -288,8 +319,17 @@ public final class Agent {
     }
 
     /// Whether the keyboard cursor is in that element, or in something just inside it (web fields often focus an inner node).
+    private func focus() -> AXUIElement? { axElement(axCopy(AXUIElementCreateApplication(screen.pid), kAXFocusedUIElementAttribute)) }
+
+    /// The click put the cursor in a text box it was not in before: the box inside or beside the listed one (a search field's real input).
+    private func movedToABox(from was: AXUIElement?) -> Bool {
+        guard let now = focus(), was.map({ !CFEqual($0, now) }) ?? true, var role = axCopy(now, kAXRoleAttribute) as? String else { return false }
+        if role.hasPrefix("AX") { role.removeFirst(2) }
+        return Screen.inputs.contains(role.lowercased())
+    }
+
     private func hasCursor(_ el: Element) -> Bool {
-        var e = axElement(axCopy(AXUIElementCreateApplication(screen.pid), kAXFocusedUIElementAttribute))
+        var e = focus()
         for _ in 0..<4 {
             guard let x = e else { return false }
             if CFEqual(x, el.ax) { return true }
@@ -549,7 +589,7 @@ public final class Agent {
             screen.follow(site: movedSite)  // what follows acts on the thing just opened, judged as that app and site
         }
         switch kind {
-        case "click":
+        case "click", "burst":
             try needTrust()
             if a["id"] == nil, let what = a["target"] as? String {  // described, not listed: find it by sight
                 guard let locate else { throw Fail("click needs \"id\"") }
@@ -573,16 +613,63 @@ public final class Agent {
             let w = Watch(screen.pid)
             let t0 = CFAbsoluteTimeGetCurrent()
             var r: [String: Any] = ["label": el.label, "role": el.role, "tier": "ax"]
+            let times = min(max(Int(a["times"] as? String ?? "") ?? a["times"] as? Int ?? 1, 1), 20_000)
+            if a["do"] as? String == "burst" {
+                // Many clicks on one thing (a click-speed test, a counter): real clicks as fast as the system takes them, one wait at the end.
+                // The pointer is held on the spot meanwhile, so what ends a burst early is "stop", Escape twice or a new request.
+                guard let frame else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
+                let p = CGPoint(x: frame.midX, y: frame.midY)
+                try checkPoint(p, intended: el.label)
+                NSRunningApplication(processIdentifier: screen.pid)?.activate()
+                CFRunLoopRunInMode(.defaultMode, 0.05, false)
+                let b0 = CFAbsoluteTimeGetCurrent()
+                var done = 0
+                while done < times, !cancelled {
+                    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+                    }
+                    done += 1
+                    usleep(Agent.clickGap)
+                }
+                since = CFAbsoluteTimeGetCurrent()  // our own clicks are not the human
+                r["times"] = done
+                r["per_second"] = Int(Double(done) / max(CFAbsoluteTimeGetCurrent() - b0, 0.001))
+                return r.merging(w.settle()) { $1 }
+            }
+            // One of several clicks in a row, on something that is on screen with nothing over it: a real click, which the app takes at once.
+            if chained, let frame, case let p = CGPoint(x: frame.midX, y: frame.midY), Screen.owner(at: p) == screen.pid,
+               Screen.describe(at: p, pid: screen.pid, wantPress: false)?.label == el.label {
+                // an app that is not in front yet would take the first click as the one that brings it forward, and lose it
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != screen.pid {
+                    NSRunningApplication(processIdentifier: screen.pid)?.activate()
+                    _ = until(0.5) { NSWorkspace.shared.frontmostApplication?.processIdentifier == screen.pid }
+                    CFRunLoopRunInMode(.defaultMode, 0.1, false)
+                }
+                for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+                }
+                usleep(Agent.clickGap)
+                lastFast = CFAbsoluteTimeGetCurrent()
+                since = lastFast  // our own click is not the human
+                r["tier"] = "fast"
+                return rushing ? r : r.merging(w.settle()) { $1 }
+            }
             if el.pressable {
+                // real clicks sent a moment ago are still on their way to the app: a press through accessibility must not overtake them
+                if CFAbsoluteTimeGetCurrent() - lastFast < 0.05 { CFRunLoopRunInMode(.defaultMode, 0.05, false) }
                 let pressed = AXUIElementPerformAction(el.ax, kAXPressAction as CFString)
                 // a press that opens a dialog can report a timeout although it landed, and a second click would then hit whatever came up
                 if pressed == .success || pressed == .cannotComplete {
                     r["act_ms"] = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-                    return r.merging(w.settle()) { $1 }
+                    return rushing ? r : r.merging(w.settle()) { $1 }
                 }
             }
             // no press action (most text fields, many web items): a real click, after checking what it will land on
-            if AXUIElementPerformAction(el.ax, "AXScrollToVisible" as CFString) == .success { CFRunLoopRunInMode(.defaultMode, 0.1, false) }
+            if AXUIElementPerformAction(el.ax, "AXScrollToVisible" as CFString) == .success {
+                CFRunLoopRunInMode(.defaultMode, 0.1, false)
+                // a page takes a moment to scroll there: the click waits until the thing's middle is on the app's own window
+                _ = until(0.6) { axFrame(el.ax).map { Screen.owner(at: CGPoint(x: $0.midX, y: $0.midY)) == screen.pid } ?? false }
+            }
             guard let spot = axFrame(el.ax) else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
             let p = CGPoint(x: spot.midX, y: spot.midY)
             try checkPoint(p, intended: el.label)
@@ -603,8 +690,9 @@ public final class Agent {
                     guard let spot = axFrame(el.ax) else { throw Fail("could not put the cursor in \"\(el.label)\"") }
                     let p = CGPoint(x: spot.midX, y: spot.midY)
                     try checkPoint(p, intended: el.label)
+                    let was = focus()
                     _ = clickAt(p, pid: screen.pid)
-                    guard until(0.5, { hasCursor(el) }) else { throw Fail("could not put the cursor in \"\(el.label)\"") }
+                    guard until(0.5, { hasCursor(el) || movedToABox(from: was) }) else { throw Fail("could not put the cursor in \"\(el.label)\"") }
                 }
                 if let all = Keys.parse("cmd+a") { chord(all.code, all.flags, pid: screen.pid) }  // select all, so typing replaces like the direct path does
                 // shortcut: a line break typed as a key would press Return, which sends in chat boxes, so it becomes a space; multi-line typing into web pages needs its own send-safe path
@@ -678,7 +766,7 @@ public final class Agent {
             let app = try target()
             let pid = app.processIdentifier
             let under = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)).flatMap { Screen.describe($0, wantPress: false) }
-            let verdict = try gate(a, "Paste \"\(text.prefix(60))\"", element: under, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
+            let verdict = try gate(a, "Paste \"\(text.prefix(60))\"", element: under.map { ($0.role, $0.label, $0.secure) }, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
             // Pasting never presses Return, so rows and lines go in without sending anything.
             // shortcut: only plain text on the clipboard is put back afterwards, keep every type once someone loses a copied picture this way
             let board = NSPasteboard.general
@@ -779,6 +867,7 @@ public final class Agent {
         let front = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         let before = front()
         let w = before.map { Watch($0) }
+        let running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
         open()
         let t0 = CFAbsoluteTimeGetCurrent()
         while CFAbsoluteTimeGetCurrent() - t0 < 2, front() == before, w?.last == nil {
@@ -786,7 +875,7 @@ public final class Agent {
         }
         var r = info
         if let now = front(), now != before, now != me {
-            r.merge(Watch(now).settle(first: 1.0)) { $1 }
+            r.merge(Watch(now).settle(first: running.contains(now) ? 0.15 : 1.0)) { $1 }  // an app that was already open is there at once; a launch needs its second
         } else if let w {
             r.merge(w.settle()) { $1 }
         }

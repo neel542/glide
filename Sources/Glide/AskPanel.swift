@@ -10,9 +10,10 @@ final class AskPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }  // Escape
     @objc private func answer(_ sender: NSButton) { NSApp.stopModal(withCode: sender.tag == 1 ? .OK : .cancel) }
 
-    /// Shows the question and waits. Return, Escape, and no answer within `wait` seconds all mean no.
+    /// Shows the question and waits. Only a click on the yes button is a yes: Escape, No and no answer within `wait` seconds mean no,
+    /// and Return does nothing, so a key meant for the app Glide is working in can never approve.
     /// `key` reports whether the question really held the keyboard, for the log.
-    static func ask(_ what: String, _ why: String, alwaysFor site: String?, wait: TimeInterval = 60) -> (yes: Bool, always: Bool, key: Bool) {
+    static func ask(_ what: String, _ why: String, yes go: String, alwaysFor site: String?, wait: TimeInterval = 60) -> (yes: Bool, always: Bool, key: Bool) {
         let p = AskPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .utilityWindow, .hudWindow], backing: .buffered, defer: false)
         p.title = "Glide"
         p.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)  // above Glide's own overlay
@@ -23,10 +24,11 @@ final class AskPanel: NSPanel {
         title.font = .boldSystemFont(ofSize: 14)
         let body = NSTextField(wrappingLabelWithString: why)
         body.textColor = .secondaryLabelColor
-        let no = NSButton(title: "Don't Allow", target: p, action: #selector(answer(_:)))
-        no.keyEquivalent = "\r"
-        let yes = NSButton(title: "Allow", target: p, action: #selector(answer(_:)))
+        let no = NSButton(title: "No", target: p, action: #selector(answer(_:)))
+        let yes = NSButton(title: go, target: p, action: #selector(answer(_:)))
         yes.tag = 1
+        yes.controlSize = .large
+        yes.bezelColor = .controlAccentColor
         var rows: [NSView] = [title, body]
         if let site {
             p.always.title = "Always allow links to \(site)"
@@ -40,7 +42,7 @@ final class AskPanel: NSPanel {
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
         for label in [title, body] { label.widthAnchor.constraint(equalToConstant: 380).isActive = true }
         p.contentView = stack
-        p.initialFirstResponder = no  // with keyboard navigation on, a stray Space must not land on Allow
+        p.initialFirstResponder = no  // with keyboard navigation on, a stray Space must not land on the yes button
         p.setContentSize(stack.fittingSize)
         p.center()
         p.makeKeyAndOrderFront(nil)

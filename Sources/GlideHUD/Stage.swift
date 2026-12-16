@@ -7,7 +7,7 @@ extension HUDState {
         case .idle, .listening, .thinkingLocal, .acting: NSColor(srgbRed: 0.25, green: 0.86, blue: 1.00, alpha: 1) // cyan: local
         case .thinkingClaude: NSColor(srgbRed: 0.64, green: 0.50, blue: 1.00, alpha: 1) // violet: credits in use
         case .waiting: NSColor(srgbRed: 1.00, green: 0.72, blue: 0.28, alpha: 1) // amber: needs the owner's OK
-        case .stopped: NSColor(srgbRed: 1.00, green: 0.32, blue: 0.30, alpha: 1)
+        case .stopped, .muted: NSColor(srgbRed: 1.00, green: 0.32, blue: 0.30, alpha: 1)
         }
     }
 }
@@ -351,9 +351,9 @@ extension HUDState {
         calm(glow, "breathe"); calm(core, "pulse")
         CATransaction.begin(); CATransaction.setAnimationDuration(0.35)
         orbit.opacity = state == .acting && !reduce ? 1 : 0
-        for (a, alpha) in zip(arcs, arcAlpha) { a.opacity = state == .listening ? 0 : alpha }
+        for (a, alpha) in zip(arcs, arcAlpha) { a.opacity = state == .listening || state == .muted ? 0 : alpha }
         core.opacity = 1; check.opacity = 0
-        glow.opacity = state == .listening ? 0.35 : 1  // listening can last for minutes: the pill carries it, the edge stays faint
+        glow.opacity = state == .muted ? 0 : state == .listening ? 0.35 : 1  // listening can last for minutes: the pill carries it, the edge stays faint. Muted, the edge is dark: Glide is resting
         CATransaction.commit()
         let listening = state == .listening && !reduce
         for (i, w) in waves.enumerated() {

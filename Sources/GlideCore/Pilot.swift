@@ -108,6 +108,30 @@ public final class Pilot {
         began = 0
     }
 
+    /// What the person asked Glide to remember ("remember that Mummy is Asha on WhatsApp"): a line each, in a file they can open and edit.
+    public var memory: URL? { didSet { brain.remembered = memory.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?.split(separator: "\n").map(String.init) ?? [] } }
+
+    /// The thing to remember, when that is what the words ask; an empty one for "forget everything you remember".
+    /// Words only overheard must speak of the person themself ("my", "I"), so a video's "remember that" is not kept.
+    static func toRemember(_ request: String, overheard: Bool = false) -> String? {
+        let t = request.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if t.wholeMatch(of: #/(?i)forget (everything|all|what) (you remember|i told you|i asked you to remember|you know about me)/#) != nil { return "" }
+        guard let fact = t.wholeMatch(of: #/(?i)(?:please )?remember (?:that|this:?) (.{3,200})/#).map({ String($0.1) }) else { return nil }
+        return overheard && fact.firstMatch(of: #/(?i)\b(my|i|i'm|me|mine|our|we)\b/#) == nil ? nil : fact
+    }
+
+    /// A question is answered from the page's own words, so it is given more of a long page than a task is.
+    static func isQuestion(_ request: String) -> Bool {
+        let t = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasSuffix("?") || t.firstMatch(of: #/^(what|who|whose|when|where|why|how|which|is|are|does|do|did|tell me|read|summari[sz]e|explain|describe)\b/#) != nil
+    }
+
+    /// A step's failure, said to the person: what Glide is stuck on, without the note that was meant for the planner.
+    static func plain(_ why: String) -> String {
+        let w = why.replacingOccurrences(of: "; read the screen again", with: "")
+        return w.hasSuffix(".") ? w : "I got stuck here: \(w). Say it another way, or point at it and say \"this\"."
+    }
+
     /// The last few exchanges of the past ten minutes, for the local planner.
     private func recent() -> [String] {
         let now = CFAbsoluteTimeGetCurrent()
@@ -129,6 +153,7 @@ public final class Pilot {
     static func describe(_ a: [String: Any], label: String? = nil) -> String {
         switch a["do"] as? String {
         case "click": return "click \(label ?? a["target"] as? String ?? a["id"] as? String ?? "")"
+        case "burst": return "click \(label ?? a["id"] as? String ?? "") \(a["times"] as? String ?? "many") times"
         case "type": return "type \"\(a["text"] as? String ?? "")\"" + (label.map { " in \($0)" } ?? "")
         case "key": return "press \(a["keys"] as? String ?? "")"
         case "open_url": return "open \(URL(string: a["url"] as? String ?? "")?.host ?? "link")"
@@ -290,6 +315,15 @@ public final class Pilot {
             sawKept = false
         }
         agent.said = request
+        agent.reading = Pilot.isQuestion(text)
+        agent.tabs = text.range(of: #"\btabs?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+
+        if let memory, let fact = Pilot.toRemember(request, overheard: unsure) {
+            brain.remembered = fact.isEmpty ? [] : Array((brain.remembered + [fact]).suffix(20))  // the oldest goes when there are more than twenty
+            try? brain.remembered.joined(separator: "\n").write(to: memory, atomically: true, encoding: .utf8)
+            via = "Instant"
+            return finish(.idle, "done", fact.isEmpty ? "Forgotten." : "I will remember that.")
+        }
 
         // a route the person taught comes first, even for words that are simple enough to need no model
         if let hit = recipes.find(request) {
@@ -336,7 +370,7 @@ public final class Pilot {
         // A local failure goes to Claude only when Claude can be reached. Otherwise the real reason is the useful thing to say:
         // "is LM Studio running?" helps, "Claude is not connected" would hide it. And Claude itself has nobody left to pass a task to.
         func stuck(_ why: String, _ line: String) -> [String: Any] {
-            !cloud && config.brain == "auto" && claudeReachable ? handOff(why) : finish(.stopped, "error", line)
+            !cloud && config.brain == "auto" && claudeReachable ? handOff(why) : finish(.stopped, "error", Pilot.plain(line))
         }
         // A task Claude was paid to work out is kept, so the same request replays next time with no model at all.
         func finished(_ line: String) -> [String: Any] {
@@ -366,7 +400,7 @@ public final class Pilot {
             }
             log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
-                : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count])
+                : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count, "lines": screen["count"] as? Int ?? 0])
             tokens = (tokens.0 + plan.tokensIn, tokens.1 + plan.tokensOut)
             if agent.cancelled { return finish(.idle, "cancelled", "") }  // stopped while the model was thinking: what it came back with is dropped, an answer included
             if plan.actions.contains(where: { $0["do"] as? String == "ignore" }) {  // not for Glide: no line in the Activity list, nothing remembered or shown
@@ -383,12 +417,12 @@ public final class Pilot {
             }
             if let h = plan.actions.first(where: { $0["do"] as? String == "hand_off" }) {
                 let why = h["why"] as? String ?? "no reason given"
-                if cloud { return finish(.stopped, "error", "Claude could not do this one: \(why)") }
+                if cloud { return finish(.stopped, "error", "Claude stopped here: \(why)") }
                 if config.brain != "local", claudeReachable { return handOff(why) }
                 // With Claude out of reach the local model carries on itself rather than giving up at the first hard task.
                 refusals += 1
                 if refusals == 2 { return finish(.stopped, "error", config.brain == "local" ? "That needs Claude, and Glide is set to local only."
-                    : "I could not work out how to do that on this Mac. For harder tasks, open Claude Code with the Glide plugin, or add a Claude API key from Glide's menu, then ask again.") }
+                    : "This one needs Claude. Turn on Claude in Glide's Settings, under Brain, then ask again.") }
                 failed.append("FAILED: hand_off (there is nobody to hand this to: do it yourself, one screen at a time)")
                 continue
             }
@@ -401,7 +435,7 @@ public final class Pilot {
             var shape = Data((screen["elements"] as? String ?? "").utf8)
             shape.append((try? JSONSerialization.data(withJSONObject: plan.actions, options: [.sortedKeys])) ?? Data())
             if shape == before {
-                if let end = again("those same steps changed nothing on screen", "I could not finish that.") { return end }
+                if let end = again("those same steps changed nothing on screen", "Nothing changed when I tried that. Point at it and say \"this\", or say it another way.") { return end }
                 continue
             }
             before = shape
@@ -423,7 +457,7 @@ public final class Pilot {
                 return finish(.stopped, r["status"] as? String ?? "error", detail(r))
             }
         }
-        return stuck("the task did not finish in \(cloud ? 12 : 20) rounds", "I could not finish that.")
+        return stuck("the task did not finish in \(cloud ? 12 : 20) rounds", "That was more steps than I take in one go, so I stopped part way. Tell me the next step and I will carry on.")
     }
 
     private var lastStatus = ""

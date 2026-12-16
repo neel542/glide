@@ -35,6 +35,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     var warmedFor = -1  // the thing being said for which the screen was already loaded into the planner
     var warming = false
     var stopping = false
+    var lastEscape = Date.distantPast
+    var muted = false  // in a session: the microphone is closed until the button is pressed again
     var writingUntil = Date.distantPast  // while an answer of Glide's is on screen, "make it bigger" means that writing
     let warmer = DispatchQueue(label: "glide.warm")  // off the work queue: "open Chrome" never waits behind a warm-up
     @Published var shown = HUDState.idle  // what the overlay shows, which the window's ring follows
@@ -89,9 +91,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         } }
         let pilot = Pilot(agent: agent, brain: Brain(config: config), recipes: Recipes(file: support.appendingPathComponent("recipes.json")), log: log)
         pilot.onState = { [unowned self] state, text in DispatchQueue.main.async { self.show(state, text) } }
-        hud.onStop = { [unowned self] in
-            self.log.write(["do": "stop", "by": "button"])
-            self.ask("stop")
+        hud.onButton = { [unowned self] kind in
+            self.log.write(["do": kind == .stop ? "stop" : kind == .mic ? "mute" : "unmute", "by": "button"])
+            if kind == .stop { self.ask("stop") } else { self.mute(kind == .mic) }
         }
         pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async {
             if done > 0 { self.hud.typingDone() }  // a step just ended: if it was typing, its mark goes
@@ -102,6 +104,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
         if testCopy { pilot.apiKey = { nil } }
         pilot.history = History(file: support.appendingPathComponent("history.jsonl"))
+        pilot.memory = support.appendingPathComponent("memory.txt")
         self.pilot = pilot
 
         let work = work
@@ -142,8 +145,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 }
                 if cmd == "hud" {  // is the overlay really on screen? The app's own answer, for checks
                     return DispatchQueue.main.sync { MainActor.assumeIsolated {
-                        if self.testCopy, msg["press"] as? String == "stop" { self.hud.onStop?() }  // a test copy only: the stop button, pressed
-                        return ["status": "ok", "hidden": NSApp.isHidden, "active": NSApp.isActive, "shown": "\(self.shown)", "stop": self.hud.stoppable,
+                        if self.testCopy, msg["press"] != nil, let b = self.hud.button { self.hud.onButton?(b) }  // a test copy only: the pill's button, pressed
+                        return ["status": "ok", "hidden": NSApp.isHidden, "active": NSApp.isActive, "shown": "\(self.shown)", "stop": self.hud.button == .stop, "mic": self.hud.button == .mic ? "on" : self.hud.button == .muted ? "muted" : "",
                                 "size": self.config.overlaySize, "text": self.last.count]
                     } }
                 }
@@ -187,9 +190,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         hud.size = App.factor(config.overlaySize)
         // A test copy (GLIDE_HOME) never takes the shortcut: with the real Glide also running, both would act on the same words.
         if !testCopy { armShortcut() }
+        // Escape twice in a row stops whatever Glide is doing, from any app: the way out while a burst of clicks holds the pointer.
+        // Only that one key is looked at, and nothing typed is kept.
+        // shortcut: two Escape steps of Glide's own inside 0.4 s would stop it too; no plan does that today
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [unowned self] e in
+            guard e.keyCode == 53 else { return }
+            MainActor.assumeIsolated {
+                if Date().timeIntervalSince(self.lastEscape) < 0.4, self.busy > 0 || self.shown != .idle {
+                    self.log.write(["do": "stop", "by": "escape"])
+                    self.ask("stop")
+                }
+                self.lastEscape = Date()
+            }
+        }
         Task {
             do {
-                try await voice.prepare(english: config.speech == "english")  // the very first launch compiles the speech models, about 20 seconds, once
+                // the very first launch compiles the speech models, about 20 seconds, once. The voice that speaks is only loaded when replies are spoken.
+                try await voice.prepare(english: config.speech == "english", speaking: config.speak)
                 voiceReady = true
                 wait()
             } catch {
@@ -493,7 +510,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     /// Opens the microphone to wait for the name, or closes it when that is switched off. Safe to call at any time.
     func wait() {
-        guard hearing || config.wake, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
+        guard hearing && !muted || config.wake && !hearing, voiceReady, !testCopy, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return voice.stopWaiting() }
         do {
             let part: (([Float], Double) -> Void)? = hearing ? { [unowned self] clip, rate in MainActor.assumeIsolated { self.partial(clip, rate) } } : nil
             let pause: (([Float], Double, Int) -> Void)? = hearing ? { [unowned self] clip, rate, tag in MainActor.assumeIsolated { self.paused(clip, rate, tag) } } : nil
@@ -619,7 +636,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// A request that was spoken. In a session it waits its turn behind the task in hand; by name, only "stop" interrupts one.
     /// `direct`: the name was used, or the words are a step Glide knows by heart, so they are for Glide beyond doubt.
     func said(_ request: String, session: Bool, busy: Bool = false, direct: Bool = false) {
-        guard session ? hearing : !busy || Pilot.isStop(request) else { return }  // a session that ended meanwhile hears nothing more
+        // a session that ended meanwhile hears nothing more, and neither does a muted one: words still being turned into text when the button was pressed are dropped
+        guard session ? hearing && !muted : !busy || Pilot.isStop(request) else { return }
         log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
         if request.isEmpty { return arm("Yes?", for: 8) }
         if recorder.isRecording { return learned(request) }
@@ -655,9 +673,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         syncStop()
     }
 
-    /// The stop button shows while a task of Glide's own is thinking, acting or waiting for a yes.
-    // shortcut: not while an AI app drives Glide over the socket (nothing of Glide's own is running then); stop that task in the app, or with the word "stop"
-    func syncStop() { hud.stoppable = busy > 0 && !stopping && [.thinkingLocal, .thinkingClaude, .acting, .waiting].contains(shown) }
+    /// The pill's one button: stop while a task of Glide's own is thinking, acting or waiting for a yes; the microphone while it only
+    /// listens, red once muted.
+    // shortcut: no stop button while an AI app drives Glide over the socket (nothing of Glide's own is running then); stop that task in the app, or with the word "stop"
+    func syncStop() {
+        hud.button = busy > 0 && !stopping && [.thinkingLocal, .thinkingClaude, .acting, .waiting].contains(shown) ? .stop
+            : hearing && (shown == .listening || shown == .muted) ? (muted ? .muted : .mic) : nil
+    }
+
+    /// Muted, the session stays but the microphone is closed: Glide rests, hears nothing and does not time out. The button again, and it listens.
+    func mute(_ on: Bool) {
+        guard hearing else { return }
+        muted = on
+        wait()
+        if !on { quietEnds() }  // the three quiet minutes start again
+        changes += 1
+        if busy == 0 { rest() }
+        syncStop()
+    }
 
     func hide(after seconds: Double) {
         let tag = changes
@@ -708,17 +741,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     func speak(_ text: String) {
         guard config.speak, voiceReady else { return }
-        Task { try? await voice.speak(text) }
+        Task {
+            try? await voice.prepare(english: config.speech == "english")  // spoken replies were switched on after launch: the voice loads now, once
+            try? await voice.speak(text)
+        }
     }
 
-    /// The pause before anything risky. Return, Escape and a minute without an answer all refuse.
+    /// The pause before anything risky: one question ("Send it?") and one button that says what it lets happen ("Yes, send it").
     func confirm(_ ask: Ask) -> Bool {
         changes += 1
         let front = NSWorkspace.shared.frontmostApplication?.localizedName
         set(.waiting)
         hud.text("Waiting for your OK")
         speak("I need your OK.")
-        let r = AskPanel.ask("Glide wants to: \(ask.what)", ask.why + (front.map { "\n\nIn: \($0)" } ?? ""), alwaysFor: ask.site)
+        let verb = ask.verb
+        let r = AskPanel.ask(verb == "do" ? "Go ahead?" : verb.prefix(1).uppercased() + verb.dropFirst() + " it?", ask.what + (front.map { " in \($0)" } ?? "") + "\n" + ask.why,
+                             yes: "Yes, \(verb) it", alwaysFor: ask.site)
         log.write(["do": "asked", "why": ask.why, "allowed": r.yes, "held_keyboard": r.key])  // the reason, not the words: those can be the secret itself
         if r.yes, r.always, let site = ask.site, !config.trustedHosts.contains(site) {
             config.trustedHosts.append(site)
@@ -757,6 +795,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     func hangUp(_ line: String) {
         hearing = false
+        muted = false
         bar.orderOut(nil)
         wait()  // closes the microphone, unless the name is still being waited for
         log.write(["do": "listening", "on": false])
@@ -771,7 +810,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         let mine = spoken
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [self] in
             guard hearing, spoken == mine else { return }
-            if busy > 0 { quietEnds() } else { hangUp("Stopped listening after three quiet minutes.") }
+            if busy > 0 || muted { quietEnds() } else { hangUp("Stopped listening after three quiet minutes.") }
         }
     }
 
@@ -780,8 +819,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard hearing, !bar.isVisible else { return set(.idle) }
         hud.question("")
         hud.steps([], done: 0)
-        hud.text("Listening")
-        set(.listening)
+        hud.text(muted ? "Muted" : "Listening")
+        set(muted ? .muted : .listening)
     }
 
     // MARK: teaching

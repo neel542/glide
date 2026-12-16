@@ -15,6 +15,11 @@ public enum Guard {
     }
 
     /// In System Settings everything is open to Glide but the Mac's own protections: switching one of those waits for a yes.
+    /// A check that a person is there (a CAPTCHA) is the person's to pass. Glide never tries, whatever the planner asks and whatever is switched off.
+    public static func humanCheck(_ label: String) -> Bool {
+        label.contains(#/(?i)verify (that )?you('re| are) (a )?human|i('m| am) not a robot|captcha|human verification/#)
+    }
+
     public static func protection(label: String) -> Verdict {
         let guards = #/(?i)\b(firewall|filevault|gatekeeper|lockdown mode|stolen device|remote login|remote management|screen sharing|file sharing|automatic login|find my)\b/#
         return label.contains(guards) ? .confirm("This changes one of the Mac's own protections.") : .allow

@@ -20,6 +20,16 @@ func axCopy(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success ? v : nil
 }
 
+func axPoint(_ v: Any) -> CGPoint? {
+    var p = CGPoint.zero
+    return CFGetTypeID(v as CFTypeRef) == AXValueGetTypeID() && AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+}
+
+func axSize(_ v: Any) -> CGSize? {
+    var s = CGSize.zero
+    return CFGetTypeID(v as CFTypeRef) == AXValueGetTypeID() && AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+}
+
 func axElement(_ v: CFTypeRef?) -> AXUIElement? {
     guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
     return (v as! AXUIElement)
@@ -42,20 +52,20 @@ public final class Screen {
 
     public static let inputs: Set<String> = ["textfield", "textarea", "searchfield", "combobox"]
 
-    static func clip(_ s: String) -> String {
-        String(s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'").prefix(80))
+    static func clip(_ s: String, _ most: Int = 80) -> String {
+        String(s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'").prefix(most))
     }
 
     /// One line per element: `e7 button "Star"`. A password field is marked and its contents are never shown.
-    public static func line(ref: String, role: String, label: String, value: String?, secure: Bool = false) -> String {
-        var s = "\(ref) \(role) \"\(clip(label))\""
+    public static func line(ref: String, role: String, label: String, value: String?, secure: Bool = false, most: Int = 80) -> String {
+        var s = "\(ref) \(role) \"\(clip(label, most))\""
         if secure { return s + " secure" }
         if let value, !value.isEmpty { s += " value \"\(clip(value))\"" }
         return s
     }
 
     /// The nearest labelled thing at or above an element: a click often lands on the text inside a button.
-    static func describe(_ start: AXUIElement, wantPress: Bool) -> (role: String, label: String, secure: Bool)? {
+    static func describe(_ start: AXUIElement, wantPress: Bool) -> (role: String, label: String, secure: Bool, ax: AXUIElement)? {
         var el: AXUIElement? = start
         for _ in 0..<6 {
             guard let e = el else { return nil }
@@ -68,7 +78,7 @@ public final class Screen {
             var acts: CFArray?
             let pressable = AXUIElementCopyActionNames(e, &acts) == .success && ((acts as? [String]) ?? []).contains(kAXPressAction)
             if !label.isEmpty || inputs.contains(role), !wantPress || pressable || inputs.contains(role) {
-                return (role, label, str(kAXSubroleAttribute) == "AXSecureTextField")
+                return (role, label, str(kAXSubroleAttribute) == "AXSecureTextField", e)
             }
             el = axElement(axCopy(e, kAXParentAttribute))
         }
@@ -77,7 +87,7 @@ public final class Screen {
 
     /// What that app has under a point on screen (top-left origin), if it says.
     /// Asked of the app itself, so Glide's own overlay is never the answer.
-    static func describe(at p: CGPoint, pid: pid_t, wantPress: Bool) -> (role: String, label: String, secure: Bool)? {
+    static func describe(at p: CGPoint, pid: pid_t, wantPress: Bool) -> (role: String, label: String, secure: Bool, ax: AXUIElement)? {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(p.x), Float(p.y), &hit) == .success, let hit else { return nil }
         return describe(hit, wantPress: wantPress)
@@ -131,7 +141,10 @@ public final class Screen {
     // One second per question to any app, set once for the whole process: a hung app must not stall a read for minutes.
     private static let patience: Void = { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }()
 
-    public func snapshot(app name: String? = nil, limit: Int = 200) throws -> [String: Any] {
+    /// `reading`: the request is a question about the page, so more of a long page is listed and its sentences are kept longer.
+    /// `tabs`: list the browser's tabs beside the page. A window can hold ninety, half a second of reading for the planner on every step,
+    /// so a request that does not speak of tabs goes without them.
+    public func snapshot(app name: String? = nil, limit: Int = 200, reading: Bool = false, tabs: Bool = true) throws -> [String: Any] {
         guard AXIsProcessTrusted() else {
             throw Fail("Accessibility is off for Glide. Turn it on in System Settings, Privacy & Security, Accessibility.")
         }
@@ -146,7 +159,10 @@ public final class Screen {
         let first = Screen.seenLock.withLock { Screen.seen.insert(target.processIdentifier).inserted }
 
         let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
-                     kAXPlaceholderValueAttribute, kAXHelpAttribute, kAXChildrenAttribute] as CFArray
+                     kAXPlaceholderValueAttribute, kAXHelpAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        let room = reading ? limit : 80
+        var more = false
+        var parts: [(AXUIElement, String)] = []  // pieces of text gathered onto another piece's line, kept so the pointer can still find them
         var lines: [String] = []
         var found: [String: Element] = [:]
         var site: String?
@@ -159,16 +175,37 @@ public final class Screen {
             lines = []
             found = [:]
             site = nil
+            more = false
+            parts = []
+            let bounds = axFrame(window)
             var emptyPage = false
-            var stack: [(AXUIElement, Bool)] = [(window, false)]
+            var area: CGRect?  // the part of the window the web page shows in
+            var controls = 0   // the browser's own buttons listed once the page has been read
+            var stack: [(AXUIElement, Bool, Int, String)] = [(window, false, 0, "")]
+            var runs: [Int: (line: Int, text: String)] = [:]  // for each parent, the line its words are gathered on
             var visited = 0
             // three seconds at most: a slow app gives a partial list, never a stuck Glide
-            while let (el, web) = stack.popLast(), lines.count < limit, visited < 4000, CFAbsoluteTimeGetCurrent() - t0 < 3 {
+            while let (el, web, parent, under) = stack.popLast(), lines.count < limit, visited < 12000, CFAbsoluteTimeGetCurrent() - t0 < 3 {
                 visited += 1
                 var raw: CFArray?
                 let err = AXUIElementCopyMultipleAttributeValues(el, names, [], &raw)
                 if err == .cannotComplete, visited == 1 { throw Fail("\(who) is not responding") }
-                guard err == .success, let v = raw as? [Any], v.count == 8 else { continue }
+                guard err == .success, let v = raw as? [Any], v.count == 10 else { continue }
+                // On a web page, what is above the window has been scrolled past and what is below comes with a scroll. The planner reads
+                // about 2,000 tokens a second (measured: a 200-line list 2.4 s, a 50-line one 1.0 s), so only what is on screen is listed,
+                // and what is below fills the list up to `room`.
+                // Chrome reports what is off screen as a sliver one point high on the page's top or bottom edge (measured: 1,569 of a
+                // Wikipedia article's 1,809 links and pieces of text); a browser that gives the real place puts it beyond the edge.
+                // A sliver on the top edge can also be a section that starts above and runs on down the screen, so nothing above is
+                // skipped whole: it is only not listed itself. What starts below the bottom edge is below with all that is in it.
+                var hidden = false
+                if web, let edge = area ?? bounds, let p = axPoint(v[8]), let size = axSize(v[9]), size.width > 0, size.height > 0 {
+                    hidden = p.y + size.height <= edge.minY + 1
+                    if p.y >= edge.maxY - 1, lines.count >= room {
+                        more = true
+                        continue
+                    }
+                }
                 let str = { (i: Int) in (v[i] as? String) ?? "" }
                 var role = str(0)
                 if role.hasPrefix("AX") { role.removeFirst(2) }
@@ -177,24 +214,48 @@ public final class Screen {
                 if role == "webarea" {
                     if site == nil { site = (axCopy(el, "AXURL") as? URL)?.host?.lowercased() }
                     if kids.isEmpty { emptyPage = true }
+                    if area == nil, let p = axPoint(v[8]), let size = axSize(v[9]) { area = CGRect(origin: p, size: size) }
                 }
+                var named = under  // the nearest listed link or button above what is inside this element
                 let secure = str(1) == "AXSecureTextField"
                 let isInput = Screen.inputs.contains(role)
                 let isText = role == "statictext"
                 let label = [str(2), str(3), isText ? str(4) : "", str(5), str(6)].first { !$0.isEmpty } ?? ""
-                if !label.isEmpty || isInput {
+                if hidden {
+                    more = true
+                } else if !label.isEmpty || isInput {
                     var acts: CFArray?
                     let pressable = AXUIElementCopyActionNames(el, &acts) == .success && ((acts as? [String]) ?? []).contains(kAXPressAction)
-                    if pressable || isInput || isText {
+                    // a named readout (a calculator's display, a status field) shows what it says, not only what it is called
+                    let shown = isInput || (isText && str(4) != label)
+                    // A web paragraph's words come in pieces, one between every two links: two thirds of a Wikipedia page's lines, ten letters
+                    // each at the median. They are gathered on the first piece's line, so the list is shorter and a sentence reads whole.
+                    let piece = web && isText && !shown
+                    if pressable { named = label }
+                    if isText, !under.isEmpty, under.localizedCaseInsensitiveContains(label) {
+                        // the words of a link or button that is already listed under those words: not listed a second time
+                    } else if piece, let run = runs[parent] {
+                        let ref = "e\(run.line + 1)"
+                        runs[parent] = (run.line, run.text + " " + label)
+                        lines[run.line] = Screen.line(ref: ref, role: role, label: run.text + " " + label, value: nil, most: reading ? 300 : 40)
+                        parts.append((el, ref))
+                    } else if !web, area != nil, !isInput, role == "radiobutton" ? !tabs : controls >= 25 {
+                        // A browser's own bar can hold a hundred buttons (bookmarks, a close button for every tab). Beside a page it gets
+                        // its tabs, its boxes and 25 of the rest: measured, a 20-tab window otherwise filled the list back up to its limit.
+                        more = true
+                    } else if pressable || isInput || (isText && (!piece || label.contains { $0.isLetter || $0.isNumber })) {
+                        if !web, area != nil, !isInput, role != "radiobutton" { controls += 1 }
                         let ref = "e\(lines.count + 1)"
+                        if piece { runs[parent] = (lines.count, label) }
                         found[ref] = Element(ax: el, role: role, label: label, secure: secure, inWeb: web, pressable: pressable)
-                        // a named readout (a calculator's display, a status field) shows what it says, not only what it is called
-                        let shown = isInput || (isText && str(4) != label)
-                        lines.append(Screen.line(ref: ref, role: role, label: label, value: shown ? str(4) : nil, secure: secure))
+                        // a task needs a paragraph's first words to know what it is beside; a question about the page needs the sentence
+                        // and a browser's tabs, of which there can be eighty, are known by how their titles begin
+                        let tab = !web && area != nil && role == "radiobutton"
+                        lines.append(Screen.line(ref: ref, role: role, label: label, value: shown ? str(4) : nil, secure: secure, most: reading && web ? 300 : piece || tab ? 40 : 80))
                     }
                 }
                 let nowWeb = web || role == "webarea"
-                for k in kids.reversed() { stack.append((k, nowWeb)) }
+                for k in kids.reversed() { stack.append((k, nowWeb, visited, named)) }
             }
             // the first time an app is asked, its page tree takes a moment to appear: look again rather than report a bare toolbar
             guard first, attempt < 2, emptyPage || lines.count < 15, CFAbsoluteTimeGetCurrent() - t0 < 2 else { break }
@@ -203,9 +264,27 @@ public final class Screen {
         pid = target.processIdentifier
         appName = target.localizedName ?? ""
         host = site
+        // "this" and "that" mean what the pointer is on: the listed element under it, or the nearest listed thing it sits inside
+        var pointer = ""
+        var hit: AXUIElement?
+        if let p = CGEvent(source: nil)?.location, AXUIElementCopyElementAtPosition(root, Float(p.x), Float(p.y), &hit) == .success {
+            var el = hit
+            for _ in 0..<8 where pointer.isEmpty {
+                guard let e = el else { break }
+                pointer = found.first { CFEqual($0.value.ax, e) }?.key ?? parts.first { CFEqual($0.0, e) }?.1 ?? ""
+                el = axElement(axCopy(e, kAXParentAttribute))
+            }
+            // not in the list (past its limit on a long page, or a kind the list leaves out): added, so "this" always has an element
+            if pointer.isEmpty, let hit, let d = Screen.describe(hit, wantPress: true), !d.label.isEmpty {
+                pointer = "e\(lines.count + 1)"
+                found[pointer] = Element(ax: d.ax, role: d.role, label: d.label, secure: d.secure, inWeb: site != nil, pressable: !Screen.inputs.contains(d.role))
+                lines.append(Screen.line(ref: pointer, role: d.role, label: d.label, value: nil, secure: d.secure))
+            }
+        }
+        if more { lines.append("(not everything is listed: pagedown or pageup brings up more of the page)") }
         elements = found
         return [
-            "status": "ok", "app": appName, "site": site ?? "", "window": title,
+            "status": "ok", "app": appName, "site": site ?? "", "window": title, "pointer": pointer,
             "elements": lines.joined(separator: "\n"), "count": lines.count,
             "ms": Int((CFAbsoluteTimeGetCurrent() - t0) * 1000),
         ]

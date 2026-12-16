@@ -474,13 +474,13 @@ import Testing
     // The same steps on the same screen are told to the planner once, then end the task: no loop of twenty rounds.
     local = #"{"actions":[{"do":"note","text":"still here"}],"say":"","done":false}"#
     r = ask("local", key: nil)
-    #expect(r["status"] as? String == "error" && said(r) == "I could not finish that." && sent.count == 3)
+    #expect(r["status"] as? String == "error" && said(r).hasPrefix("Nothing changed when I tried that.") && sent.count == 3)
     #expect(String(decoding: sent[2].httpBody ?? Data(), as: UTF8.self).contains("changed nothing on screen"))
     local = passItOn
 
     // No key: nothing is sent, and the reply says how to add one.
     r = ask("auto", key: nil)
-    #expect(said(r).contains("add a Claude API key") && toClaude().isEmpty)
+    #expect(said(r).contains("Turn on Claude in Glide's Settings") && toClaude().isEmpty)
 
     // LM Studio not running: with a key the task still gets done, and without one the reply names the real problem.
     localUp = false
@@ -498,7 +498,7 @@ import Testing
     var giveUp = done
     giveUp["content"] = [["type": "text", "text": passItOn]]
     r = ask("claude", key: "test-key", claude: (200, giveUp))
-    #expect(said(r) == "Claude could not do this one: too hard" && toClaude().count == 1)
+    #expect(said(r) == "Claude stopped here: too hard" && toClaude().count == 1)
     // what was said before stays on this Mac: a follow-up that goes to Claude does not carry it
     sent = []
     _ = pilot.handle("and the hotel too")
@@ -653,7 +653,7 @@ import Testing
     // the kinds the planner may send, read from its own schema: a new kind fails here until someone decides what a blocked app means for it
     let items = ((Brain.planShape()["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any]
     let kinds = Set((items?["anyOf"] as? [[String: Any]] ?? []).compactMap { ((($0["properties"] as? [String: Any])?["do"] as? [String: Any])?["enum"] as? [String])?.first })
-    let acts = ["click", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
+    let acts = ["click", "burst", "type", "paste", "key", "window", "look", "screenshot"]  // these touch or picture the app in front
     // these do not: they open something else, or nothing (point only draws on Glide's own overlay, and a blocked app has no element to point at)
     // (circle draws on the overlay as point does; ignore does nothing at all)
     let free = ["open_url", "open_tiled", "open_app", "point", "circle", "ignore", "note", "wait_for", "ask_user", "hand_off"]
@@ -720,4 +720,91 @@ import Testing
     // a look that failed is told to the planner, which may still finish from the list; an ordinary miss is the planner's to retry
     #expect(Pilot.needsPerson(failed("look", noPictures)) == nil)
     #expect(Pilot.needsPerson(failed("click", "could not press \"Next\"; read the screen again")) == nil)
+}
+
+@Test func theOneYesButtonSaysWhatItLetsHappen() {
+    func verb(_ what: String, _ why: String = "This looks like it sends, deletes, pays or posts, and may not be undoable.") -> String { Ask(what: what, why: why, site: nil).verb }
+    #expect(verb("Click \"Send\"") == "send")
+    #expect(verb("Click \"Delete forever\"") == "delete")
+    #expect(verb("Click \"Place order\"") == "order")
+    #expect(verb("Press return", "In a message box this can send the message.") == "send")
+    #expect(verb("Press return", "In Terminal this runs what was typed.") == "run")
+    // the words being typed are not what the step does: a message that says "send" is still only typed
+    #expect(verb("Type \"please send the invoice\" into \"Message\"", "The message contains an email address.") == "type")
+    #expect(verb("Click \"Sign out\"") == "do")
+}
+
+@Test func withTheAppLimitsOffATerminalStillAsksBeforeItRuns() {
+    var c = Config()
+    let run: [String: Any] = ["do": "key", "keys": "return"]
+    // limits on: the terminal is not touched at all
+    #expect(Agent.judge(run, element: nil, focusedRole: "textarea", app: "Terminal", host: nil, config: c) != .allow)
+    c.appLimits = false
+    guard case .confirm(let why) = Agent.judge(run, element: nil, focusedRole: nil, app: "Terminal", host: nil, config: c) else { Issue.record("Return in a terminal was not asked about"); return }
+    #expect(why.contains("runs what"))
+    #expect(Agent.judge(["do": "key", "keys": "tab"], element: nil, focusedRole: nil, app: "Terminal", host: nil, config: c) == .allow)
+    // the person switched the pause off too: nothing asks, as that switch says
+    c.askBeforeCommit = false
+    #expect(Agent.judge(run, element: nil, focusedRole: nil, app: "Terminal", host: nil, config: c) == .allow)
+}
+
+@Test func rememberingIsAskedInPlainWordsAndGoesWithEveryPlan() {
+    #expect(Pilot.toRemember("Remember that Mummy is Asha on WhatsApp.") == "Mummy is Asha on WhatsApp")
+    #expect(Pilot.toRemember("please remember this: my channel is called Brink3D") == "my channel is called Brink3D")
+    #expect(Pilot.toRemember("Forget everything you remember") == "")
+    // a reminder and a plain sentence are tasks for the planner, not facts to keep
+    #expect(Pilot.toRemember("remember to send the invoice tomorrow") == nil)
+    #expect(Pilot.toRemember("do you remember that video") == nil)
+    // overheard, only words about the person themself are kept: a video's "remember that" is not
+    #expect(Pilot.toRemember("remember that the link is in the description", overheard: true) == nil)
+    #expect(Pilot.toRemember("remember that my office is in Bangalore", overheard: true) == "my office is in Bangalore")
+
+    let brain = Brain(config: Config())
+    brain.remembered = ["Mummy is Asha on WhatsApp"]
+    let screen: [String: Any] = ["app": "Google Chrome", "site": "www.youtube.com", "elements": "e1 link \"A video\"", "pointer": "e1", "sight": false]
+    let m = brain.message(request: "open this", screen: screen, history: [], cloud: true, talk: [], heard: false)
+    #expect(m.screen.contains("- Mummy is Asha on WhatsApp"))
+    #expect(m.screen.contains("Tips for youtube.com"))  // a tip belongs to the site, whichever browser shows it
+    #expect(m.rest.contains("The user's pointer is on e1:"))
+    #expect(m.rest.contains("No picture of the screen can be taken"))
+}
+
+@Test func aStuckStepIsSaidPlainly() {
+    #expect(Pilot.plain("could not press \"Next\"; read the screen again") == "I got stuck here: could not press \"Next\". Say it another way, or point at it and say \"this\".")
+    // a line that is already a sentence for the person is left as it is
+    #expect(Pilot.plain("Screen Recording is off for Glide. Turn it on in System Settings.") == "Screen Recording is off for Glide. Turn it on in System Settings.")
+}
+
+@Test func aQuestionGetsMoreOfThePageThanATask() {
+    #expect(Pilot.isQuestion("What is this article about?"))
+    #expect(Pilot.isQuestion("summarise this page"))
+    #expect(Pilot.isQuestion("Tell me who wrote this"))
+    #expect(!Pilot.isQuestion("Click the first video."))
+    #expect(!Pilot.isQuestion("Open Chrome and search for cats"))
+    // a paragraph's words are cut short for a task and kept for a question; a link's own name is never cut below its 80
+    #expect(Screen.line(ref: "e1", role: "statictext", label: String(repeating: "a", count: 90), value: nil, most: 40) == "e1 statictext \"\(String(repeating: "a", count: 40))\"")
+    #expect(Screen.line(ref: "e1", role: "link", label: String(repeating: "a", count: 90), value: nil).count == 10 + 80)
+}
+
+@Test func manyClicksOnOneThingAreOnePlannedStep() throws {
+    // the planner may ask for a burst, and the Activity list says how many
+    let shape = try JSONSerialization.data(withJSONObject: Brain.planShape(most: 16))
+    #expect(String(decoding: shape, as: UTF8.self).contains("\"times\""))
+    #expect(Pilot.describe(["do": "burst", "id": "e3", "times": "500"], label: "Tap") == "click Tap 500 times")
+    // the planner is only told about it when the request calls for it, and never told to invent an address when it is asked for a site
+    #expect(Brain.hints("Click the button 50 times.").contains("burst") && Brain.hints("do this click speed test").contains("burst"))
+    #expect(Brain.hints("Open the Blue Horizon Tea Company website.").contains("Never make up a web address"))
+    #expect(Brain.hints("Open Calculator.") == "" && Brain.hints("scroll down") == "")
+    // a burst is a click like any other to the safety rules: a risky name still asks first
+    #expect(Agent.judge(["do": "burst", "id": "e3", "times": "50"], element: ("button", "Send", false), focusedRole: nil, app: "Mail", host: nil, config: Config()) != .allow)
+}
+
+@Test func aHumanCheckIsLeftToThePersonWhateverIsSwitchedOff() {
+    var c = Config()
+    (c.askBeforeCommit, c.appLimits, c.askBeforeSecrets, c.blockPasswordFields) = (false, false, false, false)
+    let click: [String: Any] = ["do": "click", "id": "e4"]
+    for label in ["Verify you are human", "I'm not a robot", "reCAPTCHA"] {
+        guard case .deny = Agent.judge(click, element: ("checkbox", label, false), focusedRole: nil, app: "Google Chrome", host: "example.com", config: c) else { Issue.record("\(label) was clicked"); continue }
+    }
+    #expect(Agent.judge(click, element: ("checkbox", "Remember me", false), focusedRole: nil, app: "Google Chrome", host: "example.com", config: c) == .allow)
 }

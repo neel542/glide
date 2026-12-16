@@ -49,7 +49,9 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
 
         let plan: Plan
         do {
-            plan = try brain.plan(request: request, screen: ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n")],
+            var screen: [String: Any] = ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n"), "pointer": c["pointer"] as? String ?? ""]
+            if c["sight"] as? Bool == false { screen["sight"] = false }
+            plan = try brain.plan(request: request, screen: screen,
                                   history: c["history"] as? [String] ?? [], key: claude ? Brain.onPlan : nil, talk: c["talk"] as? [String] ?? [], heard: c["heard"] as? Bool ?? false)
         } catch {
             print("ERROR    \(name): \(error)")

@@ -46,6 +46,7 @@ public struct Config: Codable {
         "Finder": "cmd+shift+g go to a folder path, cmd+n new window, cmd+shift+d Desktop, cmd+alt+l Downloads.",
         "Mail": "cmd+n new message, cmd+r reply, cmd+shift+d sends (always ask_user first).",
         "Notes": "cmd+n new note.",
+        "youtube.com": "On a video page these keys work without a click: k plays or pauses, f full screen, m mutes, j and l jump 10 seconds back and forward, shift+n next video. A video opens by clicking its title link in the list.",
     ]
     /// Well-known sites nobody needs to be asked about, on top of the person's own list below. Whole domains, so a look-alike address still asks.
     public static let knownSites = [

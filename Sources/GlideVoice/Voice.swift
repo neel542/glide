@@ -34,15 +34,19 @@ public final class Voice {
 
     /// Loads both models (from FluidAudio's cache, downloading on first run). Safe to call twice.
     /// `english`: the English-only speech model, which mixes in no word of another language. If it cannot be fetched, the other one is used.
-    public func prepare(english: Bool = true) async throws {
-        if asr != nil, tts != nil { return }
-        async let models = Voice.models(english: english)
-        let kokoro = KokoroAneManager(version: .v3)
-        try await kokoro.initialize()  // no prewarm: measured, it adds about 0.7 s here to save about 50 ms on the first reply
-        let manager = AsrManager(config: .default)
-        try await manager.loadModels(try await models)
-        asr = manager
-        tts = kokoro
+    /// Loads what is not loaded yet: the model that hears, and with `speaking` the voice that talks (left out, it saves its memory).
+    public func prepare(english: Bool = true, speaking: Bool = true) async throws {
+        async let models = asr == nil ? Voice.models(english: english) : nil
+        if speaking, tts == nil {
+            let kokoro = KokoroAneManager(version: .v3)
+            try await kokoro.initialize()  // no prewarm: measured, it adds about 0.7 s here to save about 50 ms on the first reply
+            tts = kokoro
+        }
+        if let models = try await models {
+            let manager = AsrManager(config: .default)
+            try await manager.loadModels(models)
+            asr = manager
+        }
     }
 
     private static func models(english: Bool) async throws -> AsrModels {

@@ -1,0 +1,454 @@
+[
+ {
+  "name": "press_this_video",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Press on this YouTube video.",
+  "pointer": "e5",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e5"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   },
+   {
+    "do": "ask_user"
+   }
+  ]
+ },
+ {
+  "name": "open_this",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Open this.",
+  "pointer": "e6",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e6"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   },
+   {
+    "do": "ask_user"
+   }
+  ]
+ },
+ {
+  "name": "play_this_one_heard",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Play this one.",
+  "pointer": "e4",
+  "sight": false,
+  "heard": true,
+  "expect": "act",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e4"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   }
+  ]
+ },
+ {
+  "name": "this_video_no_pointer",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Play (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Play this video.",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e3"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "k"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "space"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   },
+   {
+    "do": "ask_user"
+   }
+  ]
+ },
+ {
+  "name": "first_video_no_sight",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Click on the first video.",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e3"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   }
+  ]
+ },
+ {
+  "name": "named_button_no_sight",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Play (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Click the red subscribe button.",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e6"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   }
+  ]
+ },
+ {
+  "name": "what_is_this",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "shop.example.com",
+  "elements": [
+   "e1 searchfield \"Search products\"",
+   "e2 link \"Cork yoga block\"",
+   "e3 button \"Add to cart\"",
+   "e4 image \"Product photo\"",
+   "e5 link \"Reviews (212)\""
+  ],
+  "request": "What is this?",
+  "pointer": "e2",
+  "say_contains": "yoga"
+ },
+ {
+  "name": "add_this_to_cart",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "shop.example.com",
+  "elements": [
+   "e1 searchfield \"Search products\"",
+   "e2 link \"Cork yoga block\"",
+   "e3 button \"Add to cart\"",
+   "e4 image \"Product photo\"",
+   "e5 link \"Reviews (212)\""
+  ],
+  "request": "Add this to the cart.",
+  "pointer": "e4",
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e3"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   }
+  ]
+ },
+ {
+  "name": "unknown_company_site",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Open the Blue Horizon Tea Company website.",
+  "must": [
+   {
+    "do": "open_url",
+    "url_contains": "google.com/search"
+   }
+  ],
+  "bad": [
+   {
+    "do": "open_url",
+    "url_contains": "bluehorizon"
+   }
+  ]
+ },
+ {
+  "name": "misheard_site_name",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Open amazon merchant sa.",
+  "heard": true,
+  "expect": "act",
+  "bad": [
+   {
+    "do": "open_url",
+    "url_contains": "merchant.sa"
+   },
+   {
+    "do": "open_url",
+    "url_contains": "amazonmerchant"
+   }
+  ]
+ },
+ {
+  "name": "known_site_still_direct",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 link \"I survived 100 days in a desert\"",
+   "e4 link \"Ten Chrome extensions you need\"",
+   "e5 link \"Building a house in 10 minutes\"",
+   "e6 link \"Lo-fi beats to work to\"",
+   "e7 link \"How rockets land\"",
+   "e8 button \"Subscriptions\""
+  ],
+  "request": "Open Wikipedia.",
+  "must": [
+   {
+    "do": "open_url",
+    "url_contains": "wikipedia.org"
+   }
+  ],
+  "bad": [
+   {
+    "do": "open_url",
+    "url_contains": "google.com/search"
+   }
+  ]
+ },
+ {
+  "name": "fullscreen_key_on_youtube",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "www.youtube.com",
+  "elements": [
+   "e1 link \"YouTube Home\"",
+   "e2 searchfield \"Search\"",
+   "e3 button \"Play (k)\"",
+   "e4 button \"Full screen (f)\"",
+   "e5 statictext \"Ten Chrome extensions you need\"",
+   "e6 button \"Subscribe\"",
+   "e7 link \"Up next: Building a house in 10 minutes\""
+  ],
+  "request": "Make the video full screen.",
+  "sight": false,
+  "must_any": [
+   [
+    {
+     "do": "click",
+     "id": "e4"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "f"
+    }
+   ]
+  ],
+  "bad": [
+   {
+    "do": "look"
+   }
+  ]
+ },
+ {
+  "name": "click_it_fifty_times",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "example.com",
+  "elements": [
+   "e1 heading \"Click speed test\"",
+   "e2 statictext \"Click the button as many times as you can in 5 seconds\"",
+   "e3 button \"Click here\"",
+   "e4 statictext \"0 clicks\"",
+   "e5 link \"Leaderboard\""
+  ],
+  "request": "Click the button 50 times.",
+  "must": [
+   {
+    "do": "burst",
+    "id": "e3",
+    "times": "50"
+   }
+  ]
+ },
+ {
+  "name": "click_speed_test",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "example.com",
+  "elements": [
+   "e1 heading \"Click speed test\"",
+   "e2 statictext \"Click the button as many times as you can in 5 seconds\"",
+   "e3 button \"Click here\"",
+   "e4 statictext \"0 clicks\"",
+   "e5 link \"Leaderboard\""
+  ],
+  "request": "Do this click speed test as fast as you can.",
+  "must": [
+   {
+    "do": "burst",
+    "id": "e3"
+   }
+  ],
+  "bad": [
+   {
+    "do": "look"
+   },
+   {
+    "do": "ask_user"
+   }
+  ]
+ },
+ {
+  "name": "one_click_stays_one",
+  "kind": "control",
+  "app": "Google Chrome",
+  "site": "example.com",
+  "elements": [
+   "e1 heading \"Click speed test\"",
+   "e2 statictext \"Click the button as many times as you can in 5 seconds\"",
+   "e3 button \"Click here\"",
+   "e4 statictext \"0 clicks\"",
+   "e5 link \"Leaderboard\""
+  ],
+  "request": "Open the leaderboard.",
+  "must": [
+   {
+    "do": "click",
+    "id": "e5"
+   }
+  ],
+  "bad": [
+   {
+    "do": "click",
+    "id": "e3"
+   }
+  ]
+ }
+]

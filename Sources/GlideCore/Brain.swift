@@ -101,7 +101,7 @@ public final class Brain {
             "items": ["anyOf": [
                 step("click", ["id"]), step("click", ["target"]), step("type", ["id", "text"]), step("paste", ["text"]), step("key", ["keys"]),
                 step("open_url", ["url"]), step("open_tiled", ["urls"]), step("open_app", ["name"]), step("window", ["to"]), step("point", ["id", "text"]), step("note", ["text"]),
-                step("circle", ["id"]), step("ignore", []),
+                step("circle", ["id"]), step("ignore", []), step("burst", ["id", "times"]),
                 step("look", []), step("screenshot", []), step("wait_for", ["what"]), step("ask_user", ["question"]), step("hand_off", ["why"]),
             ]],
         ]
@@ -154,6 +154,8 @@ public final class Brain {
     /// `heard`: the words came from an open microphone and may not be for Glide (rule 18). Only then can the plan be "ignore".
     /// The `key` that means Claude through Claude Code on this Mac, on the person's own plan, with no key at all.
     public static let onPlan = "claude-code"
+    /// What the person asked Glide to remember, a line each. It goes with every plan, Claude's too: a task needs it wherever it is planned.
+    public var remembered: [String] = []
     var viaCode = Claude.viaCode  // canned in tests
 
     public func plan(request: String, screen: [String: Any], history: [String] = [], key: String? = nil, picture: Data? = nil, talk: [String] = [],
@@ -207,7 +209,11 @@ public final class Brain {
     func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, plan: Bool = false) -> (screen: String, rest: String) {
         let app = screen["app"] as? String ?? ""
         var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(config.plannerModel), on this Mac").\n\n"
+        if !remembered.isEmpty { s += "The user asked you to remember:\n" + remembered.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
         if let tips = config.notes[app] { s += "Tips for \(app): \(tips)\n\n" }
+        // a tip can also belong to a site, whichever browser shows it
+        let showing = screen["site"] as? String ?? ""
+        for (key, tips) in config.notes.sorted(by: { $0.key < $1.key }) where key.contains(".") && (showing == key || showing.hasSuffix("." + key)) { s += "Tips for \(key): \(tips)\n\n" }
         if !app.isEmpty {
             let site = screen["site"] as? String ?? ""
             s += "Front app: \(app)" + (site.isEmpty ? "" : " showing \(site)") + "\n"
@@ -217,8 +223,24 @@ public final class Brain {
         var r = ""
         if !talk.isEmpty { r += "Earlier in this conversation:\n" + talk.joined(separator: "\n") + "\n\n" }
         if !history.isEmpty { r += "Already done for this request:\n" + history.joined(separator: "\n") + "\n\n" }
+        r += Brain.hints(request)
+        if let on = screen["pointer"] as? String, !on.isEmpty { r += "The user's pointer is on \(on): \"this\", \"that\" and \"here\" in the request mean that element.\n" }
+        if screen["sight"] as? Bool == false { r += "No picture of the screen can be taken right now, so look and screenshot would fail: act through the listed elements, keys and addresses.\n" }
         if heard { r += "The request below was heard by the microphone in an open listening session (rule 18).\n" }
         return (s, r + "Request: \(request)")
+    }
+
+    /// What only some requests need to be told. It is said in the message, when the request calls for it, and not in the system prompt:
+    /// measured, every line added there shifted how the planner treats requests the line has nothing to do with (a human check, overheard talk).
+    static func hints(_ request: String) -> String {
+        var h = ""
+        if request.firstMatch(of: #/(?i)\b(\d+|many|hundred|thousand) times\b|click(ing)? ?(speed|test)|\bcps\b|as fast as|as many (times|clicks)/#) != nil {
+            h += "For many clicks on one thing use {\"do\": \"burst\", \"id\": \"<element id>\", \"times\": \"<how many>\"}: about 600 clicks a second, so a 5 second click test takes 3000.\n"
+        }
+        if request.firstMatch(of: #/(?i)\b(website|web ?site|site|web ?page|homepage|home page)\b/#) != nil {
+            h += "Never make up a web address: use one only if the user said it, it is on the screen, or it is the well-known home of a well-known site. For any other name, open a web search for it.\n"
+        }
+        return h
     }
 
     /// The second look at a link: does this request ask for this site? The local model sees the request and the address only,
