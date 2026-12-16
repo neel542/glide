@@ -1,0 +1,53 @@
+import Foundation
+
+public enum Verdict: Equatable {
+    case allow
+    case confirm(String)  // a person must say yes
+    case deny(String)
+}
+
+/// Safety rules enforced in code, whatever the model asks for.
+public enum Guard {
+    // shortcut: English button words only, so a commit button in another language is not caught; add words per language when one is used
+    public static func click(role: String, label: String) -> Verdict {
+        let commit = #/(?i)\b(send|submit|delete|remove|erase|discard|pay|buy|purchase|checkout|post|publish|tweet|transfer|withdraw|donate|confirm|unsubscribe|uninstall|place order|empty trash|sign out|log out)\b/#
+        return label.contains(commit) ? .confirm("This looks like it sends, deletes, pays or posts, and may not be undoable.") : .allow
+    }
+
+    public static func type(text: String, role: String, secure: Bool) -> Verdict {
+        if secure { return .deny("Glide never types into password fields.") }
+        if text.contains(#/\b\d{6}\b/#) {
+            return .confirm("The text has a 6-digit number that could be a one-time code. Real companies never ask you to send one.")
+        }
+        if text.contains(#/(?i)\b(password|passcode|otp|verification code|security code)\b/#) {
+            return .confirm("The text mentions a password or security code.")
+        }
+        if role == "textarea", text.contains(#/[\w.+-]+@[\w-]+\.[\w.]+/#) {
+            return .confirm("The message contains an email address.")
+        }
+        return .allow
+    }
+
+    // shortcut: a single-line chat box is only caught in the apps and sites on Config.returnSends; add an app there when one is missed
+    public static func key(chord: String, focusedRole: String?) -> Verdict {
+        let k = chord.lowercased().replacingOccurrences(of: " ", with: "")
+        let isReturn = k.hasSuffix("return") || k.hasSuffix("enter")
+        if isReturn, k.contains("cmd") || focusedRole == "textarea" {
+            return .confirm("In a message box this can send the message.")
+        }
+        if k.contains("cmd"), k.hasSuffix("delete") || k.hasSuffix("backspace") {
+            return .confirm("This shortcut can delete things.")
+        }
+        return .allow
+    }
+
+    /// Links open freely only for sites on the trusted list. The person adds to that list when they allow one.
+    /// A look-alike such as amazon.net is not amazon.com, so nothing is guessed from the words of the request.
+    public static func openURL(_ s: String, trusted: [String]) -> Verdict {
+        guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = u.host?.lowercased()
+        else { return .deny("Glide only opens http and https links.") }
+        if trusted.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return .allow }
+        return .confirm("\(host) is not on your trusted sites. A link taken from the screen can be a trap.")
+    }
+}

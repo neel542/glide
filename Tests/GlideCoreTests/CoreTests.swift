@@ -1,0 +1,220 @@
+import ApplicationServices
+import Foundation
+import Testing
+@testable import GlideCore
+
+@Test func commitButtonsNeedAYes() {
+    for label in ["Send", "Delete all drafts", "Pay 500 USD", "Place Order", "Empty Trash", "Buy Now", "Sign out"] {
+        #expect(Guard.click(role: "button", label: label) != .allow, "\(label)")
+    }
+    for label in ["Search", "Open", "Posts", "Sender name", "Next", "Star", "Go to file"] {
+        #expect(Guard.click(role: "button", label: label) == .allow, "\(label)")
+    }
+}
+
+@Test func secretsAreStopped() {
+    #expect(Guard.type(text: "hunter2", role: "textfield", secure: true) == .deny("Glide never types into password fields."))
+    #expect(Guard.type(text: "The code is 482913", role: "textarea", secure: false) != .allow)
+    #expect(Guard.type(text: "my password is hunter2", role: "textfield", secure: false) != .allow)
+    #expect(Guard.type(text: "write to owner@example.com", role: "textarea", secure: false) != .allow)
+    #expect(Guard.type(text: "owner@example.com", role: "textfield", secure: false) == .allow)  // a To field
+    #expect(Guard.type(text: "yoga mats 2026", role: "searchfield", secure: false) == .allow)
+    #expect(Guard.type(text: "order 12345678", role: "textfield", secure: false) == .allow)  // 8 digits is not a code
+}
+
+@Test func returnInAMessageBoxNeedsAYes() {
+    #expect(Guard.key(chord: "Return", focusedRole: "textarea") != .allow)
+    #expect(Guard.key(chord: "cmd+Return", focusedRole: "textfield") != .allow)
+    #expect(Guard.key(chord: "cmd+Delete", focusedRole: nil) != .allow)
+    #expect(Guard.key(chord: "Return", focusedRole: "searchfield") == .allow)
+    #expect(Guard.key(chord: "cmd+l", focusedRole: "textarea") == .allow)
+}
+
+@Test func linksFromTheScreenNeedAYes() {
+    let trusted = Config().trustedHosts
+    #expect(Guard.openURL("https://www.google.com/search?q=x", trusted: trusted) == .allow)
+    #expect(Guard.openURL("https://www.flipkart.com/", trusted: trusted) != .allow)  // asked once, then the person can always allow it
+    #expect(Guard.openURL("https://www.flipkart.com/", trusted: trusted + ["flipkart.com"]) == .allow)
+    #expect(Guard.openURL("https://speed-search.example.org/go?q=yoga", trusted: trusted) != .allow)
+    #expect(Guard.openURL("https://google.com.evil-site.net/", trusted: trusted) != .allow)
+    #expect(Guard.openURL("https://amazon.net/s?k=mats", trusted: trusted) != .allow)  // a look-alike is not the real site
+    #expect(Guard.openURL("file:///etc/passwd", trusted: trusted) == .deny("Glide only opens http and https links."))
+    #expect(Guard.openURL("javascript:alert(1)", trusted: trusted) == .deny("Glide only opens http and https links."))
+}
+
+@Test func keysParse() {
+    #expect(Keys.parse("cmd+shift+t")?.code == 17)
+    #expect(Keys.parse("cmd+shift+t")?.flags == [.maskCommand, .maskShift])
+    #expect(Keys.parse("Return")?.code == 36)
+    #expect(Keys.parse("cmd + L")?.code == 37)
+    #expect(Keys.parse("hyper+x") == nil)
+    #expect(Keys.parse("cmd") == nil)
+    Keys.layout = ["a": 12]  // a French keyboard has A where a US one has Q
+    #expect(Keys.parse("cmd+a")?.code == 12)
+    #expect(Keys.parse("cmd+l")?.code == 37)  // not in that layout: the US position
+    Keys.layout = [:]
+}
+
+@Test func levelsPickTheStrictestMatch() {
+    let c = Config()
+    #expect(c.level(app: "Terminal", host: nil) == "blocked")
+    #expect(c.level(app: "Google Chrome", host: "sellercentral.amazon.in") == "ask")
+    #expect(c.level(app: "Google Chrome", host: "www.paypal.com") == "look")
+    #expect(c.level(app: "Google Chrome", host: "www.amazon.in") == "normal")
+    #expect(c.level(app: "Notes", host: nil) == "normal")
+}
+
+@Test func judgeAppliesAppLevels() {
+    let c = Config()
+    let send: [String: Any] = ["do": "click", "id": "e1"]
+    #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Google Chrome", host: "sellercentral.amazon.in", config: c) != .allow)
+    #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Google Chrome", host: "www.paypal.com", config: c) == .deny("www.paypal.com is view-only in Glide's settings"))
+    #expect(Agent.judge(send, element: ("button", "Next", false), focusedRole: nil, app: "Notes", host: nil, config: c) == .allow)
+    #expect(Agent.judge(["do": "type", "id": "e1", "text": "x"], element: ("textfield", "Password", true), focusedRole: nil, app: "Notes", host: nil, config: c) == .deny("Glide never types into password fields."))
+}
+
+@Test func elementLinesAreCompact() {
+    #expect(Screen.line(ref: "e1", role: "button", label: "Star", value: nil) == "e1 button \"Star\"")
+    #expect(Screen.line(ref: "e2", role: "textfield", label: "To", value: "a \"b\"\nc") == "e2 textfield \"To\" value \"a 'b' c\"")
+    #expect(Screen.line(ref: "e3", role: "statictext", label: String(repeating: "x", count: 200), value: nil).count == 96)
+    #expect(Screen.line(ref: "e4", role: "textfield", label: "Password", value: "hunter2", secure: true) == "e4 textfield \"Password\" secure")
+}
+
+@Test func configFileOverridesOnlyWhatItNames() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("glide-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try #"{"brain": "local"}"#.write(to: file, atomically: true, encoding: .utf8)
+    let c = Config.load(file)
+    #expect(c.brain == "local")
+    #expect(c.plannerModel == "qwen4-abliterated")
+}
+
+/// A plan must stop at the first step that is refused, declined, asks the user, fails, or is interrupted.
+@Test func plansStopSafely() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var asked: [Ask] = []
+    let agent = Agent(config: Config(), log: Log(dir: dir)) { asked.append($0); return false }
+    agent.idle = { .infinity }
+
+    var r = agent.run([["do": "open_url", "url": "file:///etc/passwd"], ["do": "ask_user", "question": "never reached"]])
+    #expect(r["status"] as? String == "denied")
+    #expect((r["results"] as? [[String: Any]])?.count == 1)
+
+    r = agent.run([["do": "open_url", "url": "https://speed-search.example.org/x"]])
+    #expect(r["status"] as? String == "declined")
+    #expect(asked.count == 1)
+    #expect(asked.first?.site == "speed-search.example.org")
+
+    r = agent.run([["do": "ask_user", "question": "Which file?"]])
+    #expect(r["status"] as? String == "ask_user")
+
+    r = agent.run([["do": "click", "id": "e99"]])
+    #expect(r["status"] as? String == "error")
+
+    r = agent.run([["do": "open_app", "name": "/tmp/evil.app"]])
+    #expect(r["status"] as? String == "error")
+
+    agent.idle = { 0 }  // the human is typing right now
+    r = agent.run([["do": "ask_user", "question": "x"]])
+    #expect(r["status"] as? String == "interrupted")
+
+    let lines = try String(contentsOf: FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)[0], encoding: .utf8)
+    #expect(lines.split(separator: "\n").count == 6)
+}
+
+@Test func recipesMatchAndFill() throws {
+    #expect(Recipes.match("search amazon for {query}", "Search Amazon for yoga mats.") == ["query": "yoga mats"])
+    #expect(Recipes.match("open my downloads", "Open my downloads!") == [:])
+    #expect(Recipes.match("search amazon for {query}", "look up yoga mats on amazon") == nil)
+    #expect(Recipes.match("email {who} about {what}", "email Meera about the Q4 report") == ["who": "Meera", "what": "the Q4 report"])
+    #expect(Recipes.match("a.b {x}", "aXb c") == nil)  // trigger text is literal, not a pattern
+
+    let trail: [[String: Any]] = [
+        ["do": "open_url", "url": "https://www.amazon.in/s?k=yoga+mats", "status": "ok"],
+        ["do": "type", "id": "e3", "role": "searchfield", "label": "Search", "text": "Yoga Mats", "status": "ok"],
+        ["do": "click", "id": "e4", "role": "button", "label": "Go", "status": "ok"],
+    ]
+    let r = try Recipes.make(name: "amazon search", trigger: "search amazon for {query}", request: "Search Amazon for yoga mats", trail: trail)
+    #expect(r.steps[0] == ["do": "open_url", "url": "https://www.amazon.in/s?k={query}"])
+    #expect(r.steps[1] == ["do": "type", "role": "searchfield", "label": "Search", "text": "{query}"])
+    #expect(r.steps[2] == ["do": "click", "role": "button", "label": "Go"])
+    // a slot value cannot break out of the link it is put into
+    #expect(Recipes.fill(r.steps[0], ["query": "a&b=c d#x"])["url"] == "https://www.amazon.in/s?k=a%26b%3Dc%20d%23x")
+    #expect(Recipes.fill(r.steps[1], ["query": "blue mats"])["text"] == "blue mats")
+
+    #expect(throws: Fail.self) { try Recipes.make(name: "x", trigger: "find {thing}", request: "search for mats", trail: trail) }
+    #expect(throws: Fail.self) { try Recipes.make(name: "x", trigger: "do it", request: "do it", trail: [["do": "type", "text": "[withheld]"]]) }
+    #expect(throws: Fail.self) { try Recipes.make(name: "x", trigger: "do it", request: "do it", trail: []) }
+
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("glide-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let store = Recipes(file: file)
+    store.save(r)
+    store.save(r)  // same trigger replaces, it does not pile up
+    #expect(Recipes(file: file).all.count == 1)
+    #expect(Recipes(file: file).find("search amazon for red mats")?.slots == ["query": "red mats"])
+}
+
+@Test func localModelMustBeOnThisMac() {
+    var c = Config()
+    c.localURL = "https://models.example.com"
+    #expect(throws: Fail.self) { try Brain(config: c).plan(request: "hi", screen: [:]) }
+}
+
+@Test func safetySwitchesTurnEachRuleOff() {
+    let send: [String: Any] = ["do": "click", "id": "e1"]
+    let button = (role: "button", label: "Send", secure: false)
+    let secret = (role: "textfield", label: "Password", secure: true)
+    func judge(_ a: [String: Any], _ el: (role: String, label: String, secure: Bool)?, _ c: Config, app: String? = "Notes", host: String? = nil) -> Verdict {
+        Agent.judge(a, element: el, focusedRole: "textarea", app: app, host: host, config: c)
+    }
+    var c = Config()
+    #expect(judge(send, button, c) != .allow)
+    c.askBeforeCommit = false
+    #expect(judge(send, button, c) == .allow)
+    #expect(judge(["do": "key", "keys": "Return"], nil, c) == .allow)
+
+    // in a chat app Return sends from any box, a search box elsewhere does not
+    c = Config()
+    #expect(Agent.judge(["do": "key", "keys": "Return"], element: nil, focusedRole: "textfield", app: "Messages", host: nil, config: c) != .allow)
+    #expect(Agent.judge(["do": "key", "keys": "Return"], element: nil, focusedRole: "textfield", app: "Google Chrome", host: "web.whatsapp.com", config: c) != .allow)
+    #expect(Agent.judge(["do": "key", "keys": "Return"], element: nil, focusedRole: "searchfield", app: "Google Chrome", host: "www.amazon.in", config: c) == .allow)
+
+    c = Config()
+    #expect(judge(["do": "type", "id": "e1", "text": "x"], secret, c) == .deny("Glide never types into password fields."))
+    c.blockPasswordFields = false
+    #expect(judge(["do": "type", "id": "e1", "text": "x"], secret, c) == .allow)
+    #expect(judge(["do": "type", "id": "e1", "text": "code 482913"], secret, c) != .allow)  // the other rules still stand
+    c.askBeforeSecrets = false
+    #expect(judge(["do": "type", "id": "e1", "text": "code 482913"], secret, c) == .allow)
+
+    c = Config()
+    let link: [String: Any] = ["do": "open_url", "url": "https://speed-search.example.org/x"]
+    #expect(judge(link, nil, c, app: nil) != .allow)
+    c.askBeforeLinks = false
+    #expect(judge(link, nil, c, app: nil) == .allow)
+    #expect(judge(["do": "open_url", "url": "file:///etc/passwd"], nil, c, app: nil) == .deny("Glide only opens http and https links."))  // not a switch
+
+    c = Config()
+    #expect(judge(["do": "click", "id": "e1"], (role: "button", label: "Next", secure: false), c, app: "Google Chrome", host: "www.paypal.com") != .allow)
+    c.appLimits = false
+    #expect(judge(["do": "click", "id": "e1"], (role: "button", label: "Next", secure: false), c, app: "Google Chrome", host: "www.paypal.com") == .allow)
+    #expect(c.level(app: "Terminal", host: nil) == "normal")
+}
+
+@Test func recipeStepsFindTheSameElementEveryTime() {
+    func el(_ role: String, _ label: String) -> Element {
+        Element(ax: AXUIElementCreateSystemWide(), role: role, label: label, secure: false, inWeb: false, pressable: true)
+    }
+    let screen = ["e12": el("button", "Reply"), "e3": el("button", "Reply"), "e7": el("button", "Send"), "e5": el("textfield", ""), "e9": el("textfield", "")]
+    #expect(Pilot.pick(screen, role: "button", label: "Reply") == "e3")  // the first on screen, not whichever the dictionary hands back
+    #expect(Pilot.pick(screen, role: "button", label: "Send") == "e7")
+    #expect(Pilot.pick(screen, role: "button", label: "Archive") == nil)
+    #expect(Pilot.pick(screen, role: "textfield", label: "") == nil)  // two unnamed fields: a guess, so no
+    #expect(Pilot.pick(["e5": el("textfield", "")], role: "textfield", label: "") == "e5")
+}
+
+@Test func nothingOwnsAPointOffEveryScreen() {
+    #expect(Screen.owner(at: CGPoint(x: -90_000, y: -90_000)) == nil)  // so a click there is refused, never sent blind
+}

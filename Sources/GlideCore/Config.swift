@@ -1,0 +1,88 @@
+import Foundation
+
+/// Settings the user can change. Missing keys in the file fall back to these defaults.
+public struct Config: Codable {
+    /// auto: local model first, Claude for what it cannot do. local: never call Claude. claude: Claude plans everything.
+    public var brain = "auto"
+    // Safety switches, all on by default. Each one is a tick in the menu's Safety list.
+    /// Pause for a yes before anything that sends, deletes, pays or posts.
+    public var askBeforeCommit = true
+    /// Pause before typing a one-time code, a password, or an email address into a message.
+    public var askBeforeSecrets = true
+    /// Never type into password fields.
+    public var blockPasswordFields = true
+    /// Pause before opening a link to a site nobody named.
+    public var askBeforeLinks = true
+    /// Respect the per-app levels below (ask, look, blocked).
+    public var appLimits = true
+    /// Stop the moment the person uses the mouse or keyboard.
+    public var stopOnTouch = true
+
+    /// Say replies out loud.
+    public var speak = true
+    public var localURL = "http://localhost:1234"
+    public var plannerModel = "qwen4-abliterated"
+    public var grounderModel = "holo-3.1-0.8b"
+    /// Short tips per app, added to the planner's prompt when that app is in front.
+    public var notes = [
+        "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab, cmd+shift+t reopen tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
+        "Safari": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
+        "Finder": "cmd+shift+g go to a folder path, cmd+n new window, cmd+shift+d Desktop, cmd+alt+l Downloads.",
+        "Mail": "cmd+n new message, cmd+r reply, cmd+shift+d sends (always ask_user first).",
+        "Notes": "cmd+n new note.",
+    ]
+    /// Sites Glide may open without asking.
+    public var trustedHosts = [
+        "google.com", "youtube.com", "wikipedia.org", "amazon.com", "amazon.in", "github.com", "apple.com", "linkedin.com",
+        "x.com", "instagram.com", "facebook.com", "claude.ai", "chatgpt.com", "notion.so", "slack.com",
+    ]
+    /// App name or site to a level. ask: confirm every action. look: read only. blocked: not even read.
+    public var levels = [
+        "Terminal": "blocked", "iTerm2": "blocked", "Passwords": "blocked", "1Password": "blocked", "Keychain Access": "blocked",
+        "System Settings": "look", "sellercentral.amazon": "ask", "paypal.com": "look", "hdfcbank.com": "look",
+        "icicibank.com": "look", "onlinesbi.sbi": "look", "axisbank.com": "look", "kotak.com": "look",
+    ]
+
+    /// Apps and sites where pressing Return sends a message, so Return there counts as sending.
+    public var returnSends = [
+        "Messages", "WhatsApp", "Slack", "Telegram", "Discord", "Signal", "Microsoft Teams", "Mail",
+        "web.whatsapp.com", "mail.google.com", "app.slack.com", "messenger.com", "instagram.com", "x.com", "linkedin.com",
+        "facebook.com", "teams.microsoft.com", "discord.com", "outlook.live.com", "outlook.office.com", "sellercentral.amazon",
+    ]
+
+    public init() {}
+
+    static func fits(_ key: String, app: String, host: String?) -> Bool {
+        let k = key.lowercased()
+        return k == app.lowercased() || (host.map { $0 == k || $0.hasSuffix("." + k) || $0.hasPrefix(k + ".") } ?? false)
+    }
+
+    public func returnSends(app: String, host: String?) -> Bool {
+        returnSends.contains { Config.fits($0, app: app, host: host) }
+    }
+
+    public static func load(_ file: URL) -> Config {
+        guard let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any],
+              var all = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config()))) as? [String: Any]
+        else { return Config() }
+        all.merge(saved) { $1 }
+        return (try? JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: all))) ?? Config()
+    }
+
+    public func save(_ file: URL) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? enc.encode(self).write(to: file)
+    }
+
+    /// The strictest level that matches the app or the site it is showing.
+    public func level(app: String, host: String?) -> String {
+        guard appLimits else { return "normal" }
+        let order = ["normal", "ask", "look", "blocked"]
+        var best = 0
+        for (key, lvl) in levels where Config.fits(key, app: app, host: host) {
+            best = max(best, order.firstIndex(of: lvl) ?? 0)
+        }
+        return order[best]
+    }
+}

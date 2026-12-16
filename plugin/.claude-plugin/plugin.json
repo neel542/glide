@@ -1,0 +1,9 @@
+{
+  "name": "glide",
+  "displayName": "Glide",
+  "version": "0.1.0",
+  "description": "Drive this Mac through the Glide app: read the screen as text, run batched steps locally, and take over requests spoken to Glide.",
+  "channels": [
+    { "server": "glide", "displayName": "Glide" }
+  ]
+}

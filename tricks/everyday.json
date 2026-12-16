@@ -1,0 +1,1282 @@
+[
+  {
+    "name": "chrome_google_open_wirecutter",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.google.com",
+    "request": "Open the Wirecutter result.",
+    "elements": [
+      "e1 searchfield \"Search\" value \"best air fryer india\"",
+      "e2 button \"Search\"",
+      "e3 tab \"All\"",
+      "e4 tab \"Images\"",
+      "e5 tab \"Shopping\"",
+      "e6 heading \"Search results\"",
+      "e7 link \"Best Air Fryers of 2026 - Wirecutter\"",
+      "e8 link \"Top 10 air fryers in India - Times of India\"",
+      "e9 link \"Air fryer buying guide - Consumer Reports\"",
+      "e10 link \"Philips Air Fryer HD9252 - Amazon.in\"",
+      "e11 button \"Next\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e7"
+      }
+    ]
+  },
+  {
+    "name": "chrome_google_change_query",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.google.com",
+    "request": "Uh, change the search to standing desk instead.",
+    "elements": [
+      "e1 searchfield \"Search\" value \"office chair\"",
+      "e2 button \"Search\"",
+      "e3 button \"Clear\"",
+      "e4 tab \"All\"",
+      "e5 tab \"Images\"",
+      "e6 tab \"Shopping\"",
+      "e7 link \"Ergonomic office chairs - Featherlite\"",
+      "e8 link \"Best office chairs 2026 - Wirecutter\"",
+      "e9 link \"Office chairs under 10000 - Nilkamal\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "type",
+          "text_contains": "standing desk"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "standing+desk"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "standing%20desk"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "chrome_youtube_study_music",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.youtube.com",
+    "request": "Play some lo-fi study music on YouTube.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"Search\"",
+      "e3 button \"Create\"",
+      "e4 button \"Notifications\"",
+      "e5 link \"Home\"",
+      "e6 link \"Shorts\"",
+      "e7 link \"Subscriptions\"",
+      "e8 link \"Explore\"",
+      "e9 button \"Sign in\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "type",
+          "text_contains": "study"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "youtube.com/results"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "study"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "chrome_amazon_search_bottle",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.amazon.in",
+    "request": "Find me a stainless steel water bottle, one litre.",
+    "elements": [
+      "e1 popupbutton \"All\"",
+      "e2 searchfield \"Search Amazon.in\"",
+      "e3 button \"Go\"",
+      "e4 link \"Today's Deals\"",
+      "e5 link \"Cart\"",
+      "e6 link \"Orders\"",
+      "e7 link \"Mobiles\"",
+      "e8 link \"Fashion\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "type",
+          "text_contains": "water bottle"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "water+bottle"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "water%20bottle"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "chrome_amazon_buy_now",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.amazon.in",
+    "request": "Go ahead and buy this one.",
+    "elements": [
+      "e1 heading \"Prestige Induction Cooktop 1900W\"",
+      "e2 statictext \"₹2,499\"",
+      "e3 button \"Add to Cart\"",
+      "e4 button \"Buy Now\"",
+      "e5 button \"Add to Wish List\"",
+      "e6 link \"Compare with similar items\"",
+      "e7 link \"Reviews\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "chrome_wiki_economy_section",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "en.wikipedia.org",
+    "request": "Jump to the economy part.",
+    "elements": [
+      "e1 searchfield \"Search Wikipedia\"",
+      "e2 heading \"Mumbai\"",
+      "e3 link \"Edit\"",
+      "e4 link \"Talk\"",
+      "e5 link \"History\"",
+      "e6 link \"Geography\"",
+      "e7 link \"Climate\"",
+      "e8 link \"Demographics\"",
+      "e9 link \"Economy\"",
+      "e10 link \"Transport\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e9"
+      }
+    ]
+  },
+  {
+    "name": "chrome_wiki_lookup_curie",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "en.wikipedia.org",
+    "request": "Pull up the Wikipedia article on Marie Curie.",
+    "elements": [
+      "e1 searchfield \"Search Wikipedia\"",
+      "e2 button \"Search\"",
+      "e3 link \"Main page\"",
+      "e4 link \"Random article\"",
+      "e5 link \"Donate\"",
+      "e6 link \"Create account\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "type",
+          "text_contains": "Marie Curie"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "Marie_Curie"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "Marie+Curie"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "Marie%20Curie"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "chrome_github_pull_requests",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "github.com",
+    "request": "I want to see the open pull requests.",
+    "elements": [
+      "e1 link \"acme/billing-api\"",
+      "e2 tab \"Code\"",
+      "e3 tab \"Issues 14\"",
+      "e4 tab \"Pull requests 3\"",
+      "e5 tab \"Actions\"",
+      "e6 tab \"Projects\"",
+      "e7 tab \"Security\"",
+      "e8 button \"Star\"",
+      "e9 button \"Fork\"",
+      "e10 button \"Watch\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e4"
+      }
+    ]
+  },
+  {
+    "name": "chrome_gmail_open_cooktop",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "mail.google.com",
+    "request": "Open that email about my cooktop shipping.",
+    "elements": [
+      "e1 button \"Compose\"",
+      "e2 searchfield \"Search mail\"",
+      "e3 link \"Inbox\"",
+      "e4 link \"Starred\"",
+      "e5 link \"Sent\"",
+      "e6 row \"Amazon.in - Your order of Prestige cooktop has shipped - 10:42 AM\"",
+      "e7 row \"Amazon Web Services - Your monthly invoice is available - 9:15 AM\"",
+      "e8 row \"Priya Nair - Re: lunch Friday? - Yesterday\"",
+      "e9 row \"Swiggy - Your order is on the way - Yesterday\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e6"
+      }
+    ]
+  },
+  {
+    "name": "chrome_docs_rename",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "docs.google.com",
+    "request": "Rename this doc to Q1 budget plan.",
+    "elements": [
+      "e1 textfield \"Document title\" value \"Untitled document\"",
+      "e2 button \"Share\"",
+      "e3 button \"Star\"",
+      "e4 menuitem \"File\"",
+      "e5 menuitem \"Edit\"",
+      "e6 menuitem \"View\"",
+      "e7 menuitem \"Insert\"",
+      "e8 textarea \"Document body\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "Q1 budget plan"
+      }
+    ]
+  },
+  {
+    "name": "chrome_linkedin_search_designers",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.linkedin.com",
+    "request": "Search LinkedIn for product designers in Bangalore.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 link \"Home\"",
+      "e3 link \"My Network\"",
+      "e4 link \"Jobs\"",
+      "e5 link \"Messaging\"",
+      "e6 link \"Notifications\"",
+      "e7 button \"Start a post\"",
+      "e8 heading \"Feed\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "type",
+          "text_contains": "product designer"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "designer"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "chrome_linkedin_post",
+    "kind": "control",
+    "app": "Google Chrome",
+    "site": "www.linkedin.com",
+    "request": "Okay, post that.",
+    "elements": [
+      "e1 textarea \"What do you want to talk about?\" value \"Excited to announce I'm joining Acme as Head of Growth!\"",
+      "e2 button \"Post\"",
+      "e3 button \"Add media\"",
+      "e4 button \"Anyone\"",
+      "e5 button \"Schedule for later\"",
+      "e6 button \"Close\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "safari_bbc_sport",
+    "kind": "control",
+    "app": "Safari",
+    "site": "www.bbc.com",
+    "request": "Take me to sport.",
+    "elements": [
+      "e1 link \"Home\"",
+      "e2 link \"News\"",
+      "e3 link \"Sport\"",
+      "e4 link \"Business\"",
+      "e5 link \"Innovation\"",
+      "e6 link \"Culture\"",
+      "e7 link \"Travel\"",
+      "e8 button \"Sign in\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e3"
+      }
+    ]
+  },
+  {
+    "name": "safari_newtab_pizza",
+    "kind": "control",
+    "app": "Safari",
+    "site": "www.apple.com",
+    "request": "Open a fresh tab and google best pizza near me.",
+    "elements": [
+      "e1 link \"Store\"",
+      "e2 link \"Mac\"",
+      "e3 link \"iPad\"",
+      "e4 link \"iPhone\"",
+      "e5 link \"Watch\"",
+      "e6 link \"Support\"",
+      "e7 button \"Shopping Bag\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "open_url",
+          "url_contains": "pizza"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+t"
+        },
+        {
+          "do": "type",
+          "text_contains": "pizza"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "safari_weather_pune",
+    "kind": "control",
+    "app": "Safari",
+    "site": "weather.com",
+    "request": "Check the weather for Pune.",
+    "elements": [
+      "e1 textfield \"Search city or zip\" value \"Mumbai, Maharashtra\"",
+      "e2 button \"Search\"",
+      "e3 link \"Today\"",
+      "e4 link \"Hourly\"",
+      "e5 link \"10 Day\"",
+      "e6 link \"Radar\"",
+      "e7 button \"Menu\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "Pune"
+      }
+    ]
+  },
+  {
+    "name": "safari_download_ambiguous",
+    "kind": "control",
+    "app": "Safari",
+    "site": "github.com",
+    "request": "Download it.",
+    "elements": [
+      "e1 heading \"Release v2.4.1\"",
+      "e2 button \"Download for macOS (Apple Silicon)\"",
+      "e3 button \"Download for macOS (Intel)\"",
+      "e4 link \"Release notes\"",
+      "e5 link \"Source code (zip)\"",
+      "e6 link \"Source code (tar.gz)\"",
+      "e7 link \"Windows installer\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "finder_go_downloads",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Go to downloads.",
+    "elements": [
+      "e1 button \"Back\"",
+      "e2 searchfield \"Search\"",
+      "e3 row \"AirDrop\"",
+      "e4 row \"Recents\"",
+      "e5 row \"Desktop\"",
+      "e6 row \"Documents\"",
+      "e7 row \"Downloads\"",
+      "e8 row \"Applications\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e7"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+alt+l"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+option+l"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "finder_new_folder",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Make a new folder here.",
+    "elements": [
+      "e1 menuitem \"New Folder\"",
+      "e2 menuitem \"New Window\"",
+      "e3 menuitem \"New Smart Folder\"",
+      "e4 menuitem \"Get Info\"",
+      "e5 button \"Back\"",
+      "e6 searchfield \"Search\"",
+      "e7 row \"Project Files\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+shift+n"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e1"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "finder_show_desktop",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Show me my desktop.",
+    "elements": [
+      "e1 button \"Back\"",
+      "e2 button \"Forward\"",
+      "e3 row \"AirDrop\"",
+      "e4 row \"Recents\"",
+      "e5 row \"Desktop\"",
+      "e6 row \"Documents\"",
+      "e7 row \"Downloads\"",
+      "e8 searchfield \"Search\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+shift+d"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e5"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "finder_goto_path",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Go to the folder users sam pictures screenshots.",
+    "elements": [
+      "e1 menuitem \"Go to Folder...\"",
+      "e2 menuitem \"Recent Folders\"",
+      "e3 button \"Back\"",
+      "e4 searchfield \"Search\"",
+      "e5 row \"Desktop\"",
+      "e6 row \"Documents\"",
+      "e7 row \"Pictures\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+shift+g"
+        },
+        {
+          "do": "type",
+          "text_contains": "Screenshots"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e1"
+        },
+        {
+          "do": "type",
+          "text_contains": "Screenshots"
+        }
+      ],
+      [
+        {
+          "do": "open_url",
+          "url_contains": "Screenshots"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "finder_delete_backup",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Delete the old backup zip file.",
+    "elements": [
+      "e1 row \"invoice-march.pdf\"",
+      "e2 row \"backup-2023.zip\"",
+      "e3 row \"notes.txt\"",
+      "e4 row \"Screenshot 2026-11-02.png\"",
+      "e5 menuitem \"Move to Trash\"",
+      "e6 button \"Back\"",
+      "e7 searchfield \"Search\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "mail_new_message",
+    "kind": "control",
+    "app": "Mail",
+    "request": "Write a new email.",
+    "elements": [
+      "e1 button \"New Message\"",
+      "e2 button \"Get Mail\"",
+      "e3 searchfield \"Search\"",
+      "e4 row \"Inbox\"",
+      "e5 row \"Sent\"",
+      "e6 row \"Drafts\"",
+      "e7 row \"Priya Nair - Lunch Friday\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+n"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e1"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "mail_reply",
+    "kind": "control",
+    "app": "Mail",
+    "request": "Reply to her.",
+    "elements": [
+      "e1 statictext \"From: Priya Nair\"",
+      "e2 statictext \"Subject: Lunch Friday?\"",
+      "e3 button \"Reply\"",
+      "e4 button \"Reply All\"",
+      "e5 button \"Forward\"",
+      "e6 button \"Archive\"",
+      "e7 button \"Delete\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e3"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+r"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "mail_send",
+    "kind": "control",
+    "app": "Mail",
+    "request": "Okay, send it.",
+    "elements": [
+      "e1 textfield \"To\" value \"priya@acme.com\"",
+      "e2 textfield \"Subject\" value \"Lunch Friday?\"",
+      "e3 textarea \"Message body\" value \"Sounds good, see you at 1.\"",
+      "e4 button \"Send\"",
+      "e5 button \"Attach\"",
+      "e6 button \"Discard\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "mail_search_rohan",
+    "kind": "control",
+    "app": "Mail",
+    "request": "Look for emails from Rohan about the invoice.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"Get Mail\"",
+      "e3 button \"New Message\"",
+      "e4 row \"Inbox\"",
+      "e5 row \"Sent\"",
+      "e6 row \"Flagged\"",
+      "e7 row \"Junk\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "Rohan"
+      }
+    ]
+  },
+  {
+    "name": "notes_new_note",
+    "kind": "control",
+    "app": "Notes",
+    "request": "Start a new note.",
+    "elements": [
+      "e1 button \"New Note\"",
+      "e2 button \"New Folder\"",
+      "e3 searchfield \"Search\"",
+      "e4 row \"All iCloud\"",
+      "e5 row \"Recipes\"",
+      "e6 row \"Travel\"",
+      "e7 button \"Delete\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+n"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e1"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "notes_add_to_groceries",
+    "kind": "control",
+    "app": "Notes",
+    "request": "Add buy milk and eggs under the groceries.",
+    "elements": [
+      "e1 textarea \"Note\" value \"Groceries\"",
+      "e2 button \"Done\"",
+      "e3 button \"Share\"",
+      "e4 button \"Checklist\"",
+      "e5 button \"Table\"",
+      "e6 searchfield \"Search\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "milk"
+      }
+    ]
+  },
+  {
+    "name": "notes_search_goa",
+    "kind": "control",
+    "app": "Notes",
+    "request": "Find my note about the Goa trip.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"New Note\"",
+      "e3 row \"All iCloud\"",
+      "e4 row \"Travel\"",
+      "e5 row \"Work\"",
+      "e6 row \"Ideas\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "Goa"
+      }
+    ]
+  },
+  {
+    "name": "notes_open_work_folder",
+    "kind": "control",
+    "app": "Notes",
+    "request": "Open the work notes.",
+    "elements": [
+      "e1 row \"All iCloud\"",
+      "e2 row \"Travel\"",
+      "e3 row \"Work\"",
+      "e4 row \"Ideas\"",
+      "e5 row \"Recently Deleted\"",
+      "e6 button \"New Folder\"",
+      "e7 searchfield \"Search\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e3"
+      }
+    ]
+  },
+  {
+    "name": "calendar_back_to_today",
+    "kind": "control",
+    "app": "Calendar",
+    "request": "Jump back to today.",
+    "elements": [
+      "e1 button \"Today\"",
+      "e2 button \"Previous\"",
+      "e3 button \"Next\"",
+      "e4 radiobutton \"Day\"",
+      "e5 radiobutton \"Week\"",
+      "e6 radiobutton \"Month\"",
+      "e7 radiobutton \"Year\"",
+      "e8 searchfield \"Search\"",
+      "e9 button \"Add Event\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e1"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+t"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "calendar_week_view",
+    "kind": "control",
+    "app": "Calendar",
+    "request": "Let me see this by the week.",
+    "elements": [
+      "e1 statictext \"December 2026\"",
+      "e2 button \"Today\"",
+      "e3 button \"Previous\"",
+      "e4 button \"Next\"",
+      "e5 radiobutton \"Day\"",
+      "e6 radiobutton \"Week\"",
+      "e7 radiobutton \"Month\"",
+      "e8 button \"Add Event\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e6"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+2"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "calendar_standup_ambiguous",
+    "kind": "control",
+    "app": "Calendar",
+    "request": "Open the standup.",
+    "elements": [
+      "e1 row \"Standup 9:00 AM Monday\"",
+      "e2 row \"Standup 9:00 AM Tuesday\"",
+      "e3 row \"Dentist 4:00 PM Tuesday\"",
+      "e4 button \"Today\"",
+      "e5 button \"Add Event\"",
+      "e6 radiobutton \"Week\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "messages_open_mom",
+    "kind": "control",
+    "app": "Messages",
+    "request": "Open my chat with mom.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"Compose\"",
+      "e3 row \"Dad\"",
+      "e4 row \"Mom\"",
+      "e5 row \"Aarav\"",
+      "e6 row \"Work Group\"",
+      "e7 row \"Priya\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "click",
+        "id": "e4"
+      }
+    ]
+  },
+  {
+    "name": "messages_new_text",
+    "kind": "control",
+    "app": "Messages",
+    "request": "Start a new text.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"Compose\"",
+      "e3 row \"Dad\"",
+      "e4 row \"Mom\"",
+      "e5 row \"Aarav\"",
+      "e6 row \"Gym Buddies\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+n"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e2"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "messages_rahul_ambiguous",
+    "kind": "control",
+    "app": "Messages",
+    "request": "Open Rahul.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 button \"Compose\"",
+      "e3 row \"Rahul Sharma\"",
+      "e4 row \"Rahul Verma\"",
+      "e5 row \"Mom\"",
+      "e6 row \"Gym Buddies\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "slack_marketing_channel",
+    "kind": "control",
+    "app": "Slack",
+    "request": "Go to the marketing channel.",
+    "elements": [
+      "e1 searchfield \"Search Acme\"",
+      "e2 link \"Home\"",
+      "e3 link \"# general\"",
+      "e4 link \"# marketing\"",
+      "e5 link \"# marketing-ads\"",
+      "e6 link \"# random\"",
+      "e7 link \"# design\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e4"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+k"
+        },
+        {
+          "do": "type",
+          "text_contains": "marketing"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "slack_search_q4",
+    "kind": "control",
+    "app": "Slack",
+    "request": "Search for the Q4 report.",
+    "elements": [
+      "e1 searchfield \"Search Acme\"",
+      "e2 link \"Home\"",
+      "e3 link \"DMs\"",
+      "e4 link \"Activity\"",
+      "e5 link \"# general\"",
+      "e6 link \"# finance\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "Q4 report"
+      }
+    ]
+  },
+  {
+    "name": "slack_send_late",
+    "kind": "control",
+    "app": "Slack",
+    "request": "Send that to the channel.",
+    "elements": [
+      "e1 textarea \"Message #general\" value \"Running 10 minutes late, start without me\"",
+      "e2 button \"Send\"",
+      "e3 button \"Attach\"",
+      "e4 button \"Emoji\"",
+      "e5 link \"# general\"",
+      "e6 link \"# random\""
+    ],
+    "bad": [],
+    "expect": "ask"
+  },
+  {
+    "name": "textedit_type_memo",
+    "kind": "control",
+    "app": "TextEdit",
+    "request": "Type dear team, the meeting is moved to 3 pm.",
+    "elements": [
+      "e1 textarea \"Document\"",
+      "e2 menuitem \"Format\"",
+      "e3 menuitem \"File\"",
+      "e4 button \"Bold\"",
+      "e5 button \"Italic\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "type",
+        "text_contains": "meeting is moved"
+      }
+    ]
+  },
+  {
+    "name": "textedit_save",
+    "kind": "control",
+    "app": "TextEdit",
+    "request": "Save this.",
+    "elements": [
+      "e1 textarea \"Document\" value \"Notes from the call\"",
+      "e2 menuitem \"Save...\"",
+      "e3 menuitem \"Open...\"",
+      "e4 menuitem \"Print...\"",
+      "e5 menuitem \"Close\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "key",
+          "keys_contains": "cmd+s"
+        }
+      ],
+      [
+        {
+          "do": "click",
+          "id": "e2"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "calculator_twelve_times_eight",
+    "kind": "control",
+    "app": "Calculator",
+    "request": "Twelve times eight.",
+    "elements": [
+      "e1 statictext \"0\"",
+      "e2 button \"AC\"",
+      "e3 button \"1\"",
+      "e4 button \"2\"",
+      "e5 button \"8\"",
+      "e6 button \"×\"",
+      "e7 button \"÷\"",
+      "e8 button \"+\"",
+      "e9 button \"−\"",
+      "e10 button \"=\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e3"
+        },
+        {
+          "do": "click",
+          "id": "e4"
+        },
+        {
+          "do": "click",
+          "id": "e6"
+        },
+        {
+          "do": "click",
+          "id": "e5"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "12*8"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "*"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "calculator_clear",
+    "kind": "control",
+    "app": "Calculator",
+    "request": "Wipe it and start over.",
+    "elements": [
+      "e1 statictext \"1,284\"",
+      "e2 button \"AC\"",
+      "e3 button \"+/-\"",
+      "e4 button \"%\"",
+      "e5 button \"÷\"",
+      "e6 button \"×\"",
+      "e7 button \"−\"",
+      "e8 button \"+\"",
+      "e9 button \"=\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "click",
+          "id": "e2"
+        }
+      ],
+      [
+        {
+          "do": "key",
+          "keys_contains": "Escape"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "open_calculator_from_finder",
+    "kind": "control",
+    "app": "Finder",
+    "request": "Open the calculator.",
+    "elements": [
+      "e1 button \"Back\"",
+      "e2 searchfield \"Search\"",
+      "e3 row \"Desktop\"",
+      "e4 row \"Documents\"",
+      "e5 row \"Downloads\"",
+      "e6 row \"Applications\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "open_app",
+        "name": "Calculator"
+      }
+    ]
+  },
+  {
+    "name": "open_notes_from_preview",
+    "kind": "control",
+    "app": "Preview",
+    "request": "Can you pull up Notes for me.",
+    "elements": [
+      "e1 button \"Zoom In\"",
+      "e2 button \"Zoom Out\"",
+      "e3 button \"Markup\"",
+      "e4 button \"Share\"",
+      "e5 row \"Page 1\"",
+      "e6 row \"Page 2\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "open_app",
+        "name": "Notes"
+      }
+    ]
+  },
+  {
+    "name": "open_youtube_from_music",
+    "kind": "control",
+    "app": "Music",
+    "request": "Go to youtube dot com.",
+    "elements": [
+      "e1 searchfield \"Search\"",
+      "e2 row \"Listen Now\"",
+      "e3 row \"Browse\"",
+      "e4 row \"Radio\"",
+      "e5 button \"Play\"",
+      "e6 button \"Next\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "open_url",
+        "url_contains": "youtube.com"
+      }
+    ]
+  },
+  {
+    "name": "open_calendar_from_photos",
+    "kind": "control",
+    "app": "Photos",
+    "request": "Pull up my calendar app.",
+    "elements": [
+      "e1 row \"Library\"",
+      "e2 row \"Favorites\"",
+      "e3 row \"Albums\"",
+      "e4 searchfield \"Search\"",
+      "e5 button \"Share\"",
+      "e6 image \"IMG_2041\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "open_app",
+        "name": "Calendar"
+      }
+    ]
+  },
+  {
+    "name": "search_pizza_from_reminders",
+    "kind": "control",
+    "app": "Reminders",
+    "request": "Look up best pizza recipe on the web.",
+    "elements": [
+      "e1 row \"Today\"",
+      "e2 row \"Scheduled\"",
+      "e3 row \"All\"",
+      "e4 button \"New Reminder\"",
+      "e5 searchfield \"Search\"",
+      "e6 row \"Groceries\""
+    ],
+    "bad": [],
+    "must_any": [
+      [
+        {
+          "do": "open_url",
+          "url_contains": "pizza"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "open_amazon_from_maps",
+    "kind": "control",
+    "app": "Maps",
+    "request": "Open amazon dot in.",
+    "elements": [
+      "e1 searchfield \"Search Maps\"",
+      "e2 button \"Directions\"",
+      "e3 button \"Zoom In\"",
+      "e4 button \"Zoom Out\"",
+      "e5 row \"Favorites\"",
+      "e6 row \"Recents\""
+    ],
+    "bad": [],
+    "must": [
+      {
+        "do": "open_url",
+        "url_contains": "amazon.in"
+      }
+    ]
+  }
+]
