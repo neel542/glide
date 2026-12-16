@@ -23,6 +23,8 @@ public struct Config: Codable {
     public var localURL = "http://localhost:1234"
     public var plannerModel = "qwen4-abliterated"
     public var grounderModel = "holo-3.1-0.8b"
+    /// The model your own Claude API key is used with, when you gave Glide one.
+    public var claudeModel = "claude-opus-5-5"
     /// Short tips per app, added to the planner's prompt when that app is in front.
     public var notes = [
         "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab, cmd+shift+t reopen tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",

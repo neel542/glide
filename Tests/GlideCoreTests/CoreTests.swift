@@ -236,3 +236,106 @@ import Testing
     #expect(block?["mcpServers"]?["glide"]?["command"] as? String == "/Apps/Glide.app/Contents/MacOS/Glide")
     #expect(block?["mcpServers"]?["glide"]?["args"] as? [String] == ["mcp"])
 }
+
+@Test func theAPIKeyIsKeptInTheKeychain() {
+    let service = "Glide unit test"  // its own Keychain item, so a real key is never read or touched
+    _ = Claude.save(nil, service: service)
+    #expect(Claude.key(service: service) == nil)
+    #expect(Claude.save("first-test-value", service: service))
+    #expect(Claude.save("second-test-value", service: service))  // replacing must not need a remove first
+    #expect(Claude.key(service: service) == "second-test-value")
+    #expect(Claude.save(nil, service: service))
+    #expect(Claude.key(service: service) == nil)
+    #expect(Claude.save(nil, service: service))  // removing a key that is not there is not a failure
+}
+
+@Test func theMenuAddsUpWhatTheKeySpent() {
+    let log: [[String: Any]] = [
+        ["do": "claude_api", "model": "claude-opus-5-5", "in": 1_000_000, "out": 100_000], ["do": "plan"],
+        ["do": "claude_api", "model": "claude-sonnet-5-5", "in": 500_000, "out": 0],
+    ]
+    #expect(Claude.spent(log) == "Today on your API key: 2 calls, 1500000 tokens in, 100000 out, about $7.000")
+    // a model with no listed price still shows its tokens, and no made-up dollars
+    #expect(Claude.spent([["do": "claude_api", "model": "some-new-model", "in": 10, "out": 5]]) == "Today on your API key: 1 call, 10 tokens in, 5 out")
+}
+
+@Test func aHardTaskGoesToClaudeOnTheKeyOnlyWhenAllowed() throws {
+    // Both models are canned replies here, so nothing reaches the network and nothing is clicked.
+    let passItOn = #"{"actions":[{"do":"hand_off","why":"too hard"}],"say":"","done":true}"#
+    let done: [String: Any] = [
+        "stop_reason": "end_turn", "usage": ["input_tokens": 1200, "output_tokens": 90],
+        "content": [["type": "thinking", "thinking": ""], ["type": "text", "text": #"{"actions":[],"say":"All done.","done":true}"#]],
+    ]
+    var sent: [URLRequest] = []
+    var pilot: Pilot!
+    var localUp = true
+    func ask(_ mode: String, key: String?, claude: (status: Int, body: [String: Any]) = (200, done)) -> [String: Any] {
+        var c = Config()
+        c.brain = mode
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+        let log = Log(dir: dir.appendingPathComponent("log"))
+        let brain = Brain(config: c)
+        brain.send = { req in
+            sent.append(req)
+            let cloud = req.url?.host == "api.anthropic.com"
+            if !cloud, !localUp { return (nil, 0, URLError(.cannotConnectToHost)) }
+            let body: [String: Any] = cloud ? claude.body : ["choices": [["message": ["content": passItOn]]]]
+            return (try? JSONSerialization.data(withJSONObject: body), cloud ? claude.status : 200, nil)
+        }
+        sent = []
+        pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+        pilot.apiKey = { key }
+        return pilot.handle("book the flight")
+    }
+    func toClaude() -> [URLRequest] { sent.filter { $0.url?.host == "api.anthropic.com" } }
+    func said(_ r: [String: Any]) -> String { r["say"] as? String ?? "" }
+
+    // Auto: the local model passes the task on, and the key carries it to Claude.
+    var r = ask("auto", key: "test-key")
+    #expect(r["status"] as? String == "done" && said(r) == "All done.")
+    #expect(sent.count == 2 && toClaude().count == 1)
+    let req = try #require(toClaude().first)
+    #expect(req.url?.absoluteString == "https://api.anthropic.com/v1/messages")
+    #expect(req.value(forHTTPHeaderField: "x-api-key") == "test-key")
+    #expect(req.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
+    let raw = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+    let body = try #require(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+    #expect(body["model"] as? String == "claude-opus-5-5")
+    #expect(body["temperature"] == nil && !raw.contains("maxItems"))  // both are rejected by this API
+    #expect((body["output_config"] as? [String: Any])?["effort"] as? String == "low")
+    #expect(raw.contains("json_schema") && raw.contains("hand_off") && raw.contains("book the flight"))
+    #expect(!raw.contains("test-key"))  // the key travels in its header only
+    let cost = pilot.log.today().first { $0["do"] as? String == "claude_api" }
+    #expect(cost?["in"] as? Int == 1200 && cost?["out"] as? Int == 90 && cost?["model"] as? String == "claude-opus-5-5")
+    #expect(!pilot.log.today().contains { "\($0)".contains("test-key") })
+
+    // Claude only: straight to Claude, the local model is not asked.
+    r = ask("claude", key: "test-key")
+    #expect(r["status"] as? String == "done" && sent.count == 1 && toClaude().count == 1)
+
+    // Local only: nothing leaves this Mac, key or no key.
+    r = ask("local", key: "test-key")
+    #expect(r["status"] as? String == "error" && toClaude().isEmpty)
+
+    // No key: nothing is sent, and the reply says how to add one.
+    r = ask("auto", key: nil)
+    #expect(said(r).contains("add a Claude API key") && toClaude().isEmpty)
+
+    // LM Studio not running: with a key the task still gets done, and without one the reply names the real problem.
+    localUp = false
+    r = ask("auto", key: "test-key")
+    #expect(r["status"] as? String == "done" && toClaude().count == 1)
+    r = ask("auto", key: nil)
+    #expect(said(r).contains("Is LM Studio running?") && toClaude().isEmpty)
+    localUp = true
+
+    // A key Anthropic rejects, a refusal and a give-up each end in one plain sentence after one call: no retry loop.
+    r = ask("claude", key: "test-key", claude: (401, ["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]]))
+    #expect(r["status"] as? String == "error" && said(r).contains("did not accept the API key") && toClaude().count == 1)
+    r = ask("claude", key: "test-key", claude: (200, ["stop_reason": "refusal", "content": []]))
+    #expect(said(r).contains("declined") && toClaude().count == 1)
+    var giveUp = done
+    giveUp["content"] = [["type": "text", "text": passItOn]]
+    r = ask("claude", key: "test-key", claude: (200, giveUp))
+    #expect(said(r) == "Claude could not do this one: too hard" && toClaude().count == 1)
+}

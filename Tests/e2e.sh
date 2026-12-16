@@ -34,6 +34,7 @@ check "a file link is refused" "$("$BIN" send '{"cmd":"run","actions":[{"do":"op
 check "an app path is refused" "$("$BIN" send '{"cmd":"run","actions":[{"do":"open_app","name":"/tmp/x.app"}]}')" '"status":"error"'
 check "a blocked app cannot be read" "$("$BIN" send '{"cmd":"screen","app":"Terminal"}')" 'blocked'
 check "bad input gets an error, not a crash" "$("$BIN" send '{"cmd":"nope"}')" 'unknown cmd'
+check "the menu builds, and offers the API key" "$("$BIN" send '{"cmd":"menu"}')" 'Claude API key: not set'
 check "no work waiting for Claude" "$("$BIN" send '{"cmd":"next_request"}')" '"status":"none"'
 
 # rough handling: junk, a huge line, a caller that says nothing, and many callers at once

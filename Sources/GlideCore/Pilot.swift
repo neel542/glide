@@ -13,6 +13,8 @@ public final class Pilot {
     public var onSteps: (([String], Int) -> Void)?
     /// Shows and speaks a line to the user.
     public var say: ((String) -> Void)?
+    /// The person's own Claude API key, if they gave one. A test copy answers nil, so it can never spend their money.
+    public var apiKey: () -> String? = { Claude.key() }
 
     public private(set) var request = ""  // the task in hand, in the user's words: what the planner works from and a recipe trigger is matched to
     private var trail: [[String: Any]] = []  // steps that worked for this request, what a recipe is made from
@@ -120,21 +122,36 @@ public final class Pilot {
         }
 
         if config.brain == "claude" { return handOff("Glide is set to use Claude for everything") }
+        return work(text)
+    }
 
+    /// Plans and acts, round after round, until the task is done: with the local model, or with Claude when `key` is the person's API key.
+    private func work(_ text: String, key: String? = nil) -> [String: Any] {
+        let cloud = key != nil
+        // A local failure goes to Claude only when Claude can be reached. Otherwise the real reason is the useful thing to say:
+        // "is LM Studio running?" helps, "Claude is not connected" would hide it. And Claude itself has nobody left to pass a task to.
+        func stuck(_ why: String, _ line: String) -> [String: Any] {
+            !cloud && config.brain == "auto" && (claudeConnected || apiKey() != nil) ? handOff(why) : finish(.stopped, "error", line)
+        }
         var failures = 0
-        for _ in 0..<4 {
-            onState?(.thinkingLocal, text)
+        for _ in 0..<(cloud ? 8 : 4) {
+            onState?(cloud ? .thinkingClaude : .thinkingLocal, text)
             let plan: Plan
             do {
-                plan = try brain.plan(request: request, screen: agent.read(), history: trail.map { Pilot.describe($0, label: $0["label"] as? String) })
+                // Claude only gets a screen the settings allow out of this Mac
+                plan = try brain.plan(request: request, screen: cloud ? cloudScreen() : agent.read(),
+                                      history: trail.map { Pilot.describe($0, label: $0["label"] as? String) }, key: key)
             } catch {
-                if config.brain == "auto" { return handOff("the local model did not answer") }
-                return finish(.stopped, "error", "\(error)")
+                log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
+                return stuck("the local model did not answer", "\(error)")
             }
-            log.write(["do": "plan", "ms": plan.ms, "steps": plan.actions.count])
+            log.write(cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
+                : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count])
             if let h = plan.actions.first(where: { $0["do"] as? String == "hand_off" }) {
+                let why = h["why"] as? String ?? "no reason given"
+                if cloud { return finish(.stopped, "error", "Claude could not do this one: \(why)") }
                 if config.brain == "local" { return finish(.stopped, "error", "That needs Claude, and Glide is set to local only.") }
-                return handOff(h["why"] as? String ?? "the local model passed it on")
+                return handOff(why)
             }
             if plan.actions.isEmpty { return finish(.idle, "done", plan.say) }
             onState?(.acting, plan.say)
@@ -147,16 +164,12 @@ public final class Pilot {
                 return finish(.idle, "ask_user", question ?? "")
             case "error":
                 failures += 1
-                if failures == 2 {
-                    if config.brain == "auto" { return handOff("the local plan failed twice: \(detail(r))") }
-                    return finish(.stopped, "error", detail(r))
-                }
+                if failures == 2 { return stuck("the local plan failed twice: \(detail(r))", detail(r)) }
             default:  // a rule or the person said no, or the person took over: never work around it
                 return finish(.stopped, r["status"] as? String ?? "error", detail(r))
             }
         }
-        if config.brain == "auto" { return handOff("the local model did not finish in 4 rounds") }
-        return finish(.stopped, "error", "I could not finish that.")
+        return stuck("the local model did not finish in 4 rounds", "I could not finish that.")
     }
 
     private var lastStatus = ""
@@ -205,7 +218,12 @@ public final class Pilot {
 
     private func handOff(_ why: String) -> [String: Any] {
         guard claudeConnected else {
-            return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Open Claude Code with the Glide plugin, then ask again.")
+            // No Claude Code session is listening. The person's own API key, when they gave one, does the same job.
+            if let key = apiKey() {
+                log.write(["do": "hand_off", "why": why, "to": "api"])
+                return work(request, key: key)
+            }
+            return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Open Claude Code with the Glide plugin, or add a Claude API key from Glide's menu, then ask again.")
         }
         log.write(["do": "hand_off", "why": why])
         asked += 1

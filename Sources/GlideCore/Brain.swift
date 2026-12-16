@@ -5,12 +5,29 @@ public struct Plan {
     public var say = ""
     public var done = true
     public var ms = 0
+    /// What the plan cost when Claude made it on an API key. A local plan costs nothing.
+    public var tokensIn = 0, tokensOut = 0
 }
 
-/// The local models: the planner that turns a request and a screen into actions, and the button-finder that works from a picture.
+/// One blocking HTTP exchange. Planning runs on the work queue, so nothing on screen waits for it.
+func exchange(_ req: URLRequest) -> (data: Data?, status: Int, error: Error?) {
+    let done = DispatchSemaphore(value: 0)
+    var out: (Data?, Int, Error?) = (nil, 0, nil)
+    URLSession.shared.dataTask(with: req) { d, r, e in
+        out = (d, (r as? HTTPURLResponse)?.statusCode ?? 0, e)
+        done.signal()
+    }.resume()
+    done.wait()
+    return out
+}
+
+/// The planner that turns a request and a screen into actions (a local model, or Claude on the person's API key),
+/// and the local button-finder that works from a picture.
 public final class Brain {
     public var config: Config
     public init(config: Config) { self.config = config }
+    /// How a request reaches a model. Tests swap it for canned replies, so nothing they do touches the network.
+    var send = exchange
     // Models that spent a whole reply thinking and left the answer empty. They are handed an empty thought to start from, which skips it.
     private var thinkers = Set<String>()
 
@@ -50,26 +67,24 @@ public final class Brain {
         return ["type": "object", "additionalProperties": false, "required": ["do"] + fields, "properties": props]
     }
 
+    /// The shape every plan must have. The local server also enforces `most` steps; Claude's API takes no such limit, so the prompt asks.
     // Keys are sent sorted, which puts "do" first in every step: the model picks the action before its details.
-    static let planSchema: [String: Any] = [
-        "type": "json_schema",
-        "json_schema": [
-            "name": "plan", "strict": true,
-            "schema": [
-                "type": "object", "additionalProperties": false, "required": ["actions", "done", "say"],
-                "properties": [
-                    "say": ["type": "string"], "done": ["type": "boolean"],
-                    "actions": [
-                        "type": "array", "maxItems": 8,
-                        "items": ["anyOf": [
-                            step("click", ["id"]), step("type", ["id", "text"]), step("key", ["keys"]), step("open_url", ["url"]),
-                            step("open_app", ["name"]), step("wait_for", ["what"]), step("ask_user", ["question"]), step("hand_off", ["why"]),
-                        ]],
-                    ],
-                ],
-            ],
-        ],
-    ]
+    static func planShape(most: Int? = nil) -> [String: Any] {
+        var actions: [String: Any] = [
+            "type": "array",
+            "items": ["anyOf": [
+                step("click", ["id"]), step("type", ["id", "text"]), step("key", ["keys"]), step("open_url", ["url"]),
+                step("open_app", ["name"]), step("wait_for", ["what"]), step("ask_user", ["question"]), step("hand_off", ["why"]),
+            ]],
+        ]
+        actions["maxItems"] = most
+        return [
+            "type": "object", "additionalProperties": false, "required": ["actions", "done", "say"],
+            "properties": ["say": ["type": "string"], "done": ["type": "boolean"], "actions": actions],
+        ]
+    }
+
+    static let planSchema: [String: Any] = ["type": "json_schema", "json_schema": ["name": "plan", "strict": true, "schema": planShape(most: 8)]]
 
     /// The chat models the local server offers, for the menu's picker. Empty when the server is not running.
     public func models() -> [String] {
@@ -84,16 +99,8 @@ public final class Brain {
         guard ["localhost", "127.0.0.1", "::1"].contains(req.url?.host ?? "") else {
             throw Fail("the local model address must be on this Mac (localhost), got \(config.localURL)")
         }
-        let done = DispatchSemaphore(value: 0)
-        var data: Data?
-        var failure: Error?
-        URLSession.shared.dataTask(with: req) { d, _, e in
-            data = d
-            failure = e
-            done.signal()
-        }.resume()
-        done.wait()
-        guard let data else { throw Fail("the local model did not answer (\(failure?.localizedDescription ?? "no reply")). Is LM Studio running?") }
+        let r = send(req)
+        guard let data = r.data else { throw Fail("the local model did not answer (\(r.error?.localizedDescription ?? "no reply")). Is LM Studio running?") }
         return data
     }
 
@@ -113,7 +120,8 @@ public final class Brain {
     }
 
     /// `screen` is what `Agent.read` returned. `history` lists what was already done for this request.
-    public func plan(request: String, screen: [String: Any], history: [String] = []) throws -> Plan {
+    /// With `key`, Claude makes the plan on that API key; without, the local model does.
+    public func plan(request: String, screen: [String: Any], history: [String] = [], key: String? = nil) throws -> Plan {
         let t0 = CFAbsoluteTimeGetCurrent()
         let app = screen["app"] as? String ?? ""
         var user = ""
@@ -134,13 +142,21 @@ public final class Brain {
                 "response_format": Brain.planSchema, "messages": messages,
             ], timeout: 60)
         }
-        var text = try ask()
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, thinkers.insert(model).inserted { text = try ask() }
+        var text = "", tokens = (0, 0)
+        if let key {
+            let r = send(try Claude.request(key: key, model: config.claudeModel, system: Brain.system, user: user))
+            guard let data = r.data else { throw Fail("Claude's API did not answer (\(r.error?.localizedDescription ?? "no reply")).") }
+            let reply = try Claude.read(data, status: r.status)
+            (text, tokens) = (reply.text, (reply.tokensIn, reply.tokensOut))
+        } else {
+            text = try ask()
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, thinkers.insert(model).inserted { text = try ask() }
+        }
         guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               let actions = json["actions"] as? [[String: Any]]
-        else { throw Fail("the local model's plan was not readable: \(text.prefix(200))") }
+        else { throw Fail("the plan was not readable: \(text.prefix(200))") }
         return Plan(actions: actions, say: json["say"] as? String ?? "", done: json["done"] as? Bool ?? true,
-                    ms: Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))
+                    ms: Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), tokensIn: tokens.0, tokensOut: tokens.1)
     }
 
     /// Finds a described thing in a picture of the screen. Returns where it is as fractions (0 to 1) of the picture's width and height.

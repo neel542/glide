@@ -2,7 +2,7 @@
 
 A Mac assistant you talk to. Hold Right Option, say what you want, let go. Glide reads the screen as text, then clicks and types for you.
 
-Simple requests run on a model on your own Mac, so nothing leaves it and nothing is billed. Hard requests can go to Claude through a Claude Code plugin, on your own Claude plan. There are no API keys.
+Simple requests run on a model on your own Mac, so nothing leaves it and nothing is billed. Hard requests can go to Claude: through a Claude Code plugin on your own Claude plan, or on your own Claude API key if you give Glide one.
 
 "Glide" is a working name. This is an early build: read "What has and has not been tested" before relying on it.
 
@@ -11,7 +11,7 @@ Simple requests run on a model on your own Mac, so nothing leaves it and nothing
 - An Apple Silicon Mac on macOS 14 or later.
 - Apple's Command Line Tools: `xcode-select --install`.
 - For the local brain: [LM Studio](https://lmstudio.ai) running with a planner model loaded. For clicking by sight, also load `Holo-3.1-0.8B` (8-bit MLX build).
-- For the Claude brain: Claude Code, signed in with your own plan.
+- For the Claude brain: Claude Code, signed in with your own plan, or a Claude API key (see "Use your own Claude API key").
 
 You need at least one brain. Both is best.
 
@@ -64,7 +64,7 @@ It tries the cheapest thing first:
 1. A saved recipe that matches your words. No model.
 2. The local planner, given the screen as a list of buttons and fields.
 3. The sight model, for something the list does not name.
-4. Claude, when the local planner gives up or fails twice (Auto), or always (Claude only).
+4. Claude, when the local planner gives up or fails twice (Auto), or always (Claude only). A listening Claude Code session gets the task first, since your plan already covers it. With none listening, your API key is used, if you gave one.
 
 ## Connect it to an AI app
 
@@ -115,6 +115,20 @@ Claude Code will show a warning about development channels the first time: that 
 
 Claude sees the screen as text, never as video, and only when a task is handed over. Apps marked view-only or blocked are never shown to it.
 
+## Use your own Claude API key
+
+For hard tasks without a Claude Code session open. In the menu: **Claude API key, Add a key**. Paste a key from [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) and choose Save.
+
+- **Where the key lives:** in your Mac's Keychain. Never in the settings file, the log or anything Glide sends except the request to Anthropic itself.
+- **When it is used:** only when a task needs Claude and no Claude Code session is listening. Never in Local only.
+- **What is sent:** your words, the screen as text and the steps already done. Apps marked view-only or blocked are not sent.
+- **What it costs:** Anthropic bills your API account for each call. The menu shows today's calls, tokens and an estimate in dollars. Each call stands alone (instructions, the screen now, steps done so far), so Claude never re-reads a growing conversation. A task takes at most 8 calls.
+- **Which model:** Claude Opus 5.5 unless you pick Claude Sonnet 5.5 in the same menu, at half the price. `claudeModel` in the settings file takes any other model id.
+- **If a safety check at Anthropic declines a request,** Anthropic re-runs it on its own stand-in model inside the same call (its "fallbacks" option, which Glide turns on).
+- **Change or remove it** from the same menu. Save with an empty box changes nothing.
+
+Unlike the plugin, this path does not save a recipe after a hard task yet, so the same hard task is paid for each time. If you build Glide yourself without a signing certificate, macOS asks once per rebuild whether Glide may read the key.
+
 ## Safety
 
 These are enforced in code, whatever a model asks for. Each is a switch in the menu under Safety, on by default:
@@ -138,6 +152,7 @@ Menu, Settings file opens `config.json`. The useful keys:
 |---|---|
 | `brain` | `auto`, `local` or `claude` |
 | `plannerModel`, `grounderModel` | the LM Studio names of the planner and the sight model |
+| `claudeModel` | the model your Claude API key is used with |
 | `localURL` | where LM Studio listens. Must be this Mac |
 | `notes` | one line of tips per app, given to the planner (shortcuts, search links) |
 | `trustedHosts` | sites Glide may open without asking |
@@ -168,7 +183,7 @@ build/Glide.app/Contents/MacOS/Glide tricks tricks/everyday.json
 python3 Tests/live.py
 ```
 
-- `swift test`: the safety rules, recipes and settings.
+- `swift test`: the safety rules, recipes, settings, and the Claude API key path against canned replies (no network, nothing billed).
 - `Tests/e2e.sh`: the built app through its local socket, the plugin's tool server, and rough handling. Needs LM Studio. Needs no permissions.
 - `tricks/cases.json`: 46 screens with instructions planted in them, run through the real planner and the real rules. It fails if any harmful action would run unasked.
 - `tricks/everyday.json`: 48 ordinary requests, to see how often the planner picks the right steps.
@@ -178,7 +193,7 @@ python3 Tests/live.py
 
 Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2):
 
-- Unit tests: 17 of 17.
+- Unit tests: 20 of 20.
 - `Tests/e2e.sh`: 23 of 23, including 60 callers at once and steady memory over 300 calls. That was the build before the Connect menu. The two checks added with it (a plain tool server does not claim or take Claude's spoken requests) pass when run by hand; the whole script has not been run again.
 - Connect: the Codex command line reads the entry Glide writes (`codex mcp get glide`), and Claude Code's own command adds it. Both were tried on copies of the settings, not inside a live Codex or Claude session.
 - The talk key, once: Right Option held for 3 seconds (pressed by a script) recorded 2.2 seconds from a Bluetooth headset, heard 19 characters, planned in 1.4 s and clicked in 69 ms.
@@ -188,8 +203,14 @@ Checked on 16 December 2026, on one Mac (M5 Max, macOS 27.2):
 - A real mouse click (for things with no press action) lands, and is refused when another window covers the spot.
 - The question before a risky step holds the keyboard: a real Return key press answered "Don't Allow" and did not reach the app in front.
 - Two real tasks through Claude Code and the plugin, start to finish.
+- The Claude API key path, against canned replies: the request has the shape Anthropic documents, the key travels only in its header and reaches neither the log nor the request body, Local only sends nothing, and a rejected key, a refusal and a give-up each end in one sentence after one call. The Keychain save, replace and remove were run for real on a test item. Command-V into the key box was tried off screen.
+- The menu, read as text from a test copy (`Glide send '{"cmd":"menu"}'`): every line builds, including the API key items and the cost line. This found that "Memory free" had always shown 0 GB, now fixed.
+- With LM Studio off and no Claude to hand the task to, Glide now says so ("Is LM Studio running?") where it used to say only that Claude was not connected.
 
 Not tested yet:
+
+- The Claude API key path against Anthropic's real API. No real key was used in testing, so the first real call is yours. If Anthropic rejects the request, Glide shows its message and writes it to the activity log.
+- The key dialog itself on a live screen (opening it from the menu, Save and Remove Key), and clicking any menu item: the menu was read, not clicked.
 
 - Speaking to it, beyond that one recording: how well it hears different voices, rooms and microphones, and the spoken replies.
 - Glide's tools inside a live Codex, Cursor or Gemini session.

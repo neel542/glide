@@ -54,6 +54,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pilot.onState = { [unowned self] state, text in DispatchQueue.main.async { self.show(state, text) } }
         pilot.onSteps = { [unowned self] lines, done in DispatchQueue.main.async { self.hud.steps(lines, done: done) } }
         pilot.say = { [unowned self] text in DispatchQueue.main.async { self.speak(text) } }
+        // A test copy (GLIDE_HOME) never sees the real key, so a test can never spend the person's money.
+        if ProcessInfo.processInfo.environment["GLIDE_HOME"] != nil { pilot.apiKey = { nil } }
         self.pilot = pilot
 
         let work = work, log = log!
@@ -65,6 +67,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let screen = msg["which"] as? String == "screen"
                     DispatchQueue.main.async { screen ? self.allowScreen() : self.allowAccessibility() }
                     return ["status": "ok"]
+                }
+                if cmd == "menu" {  // the menu as text, for checks: a script cannot open a menu-bar menu
+                    return ["status": "ok", "menu": DispatchQueue.main.sync { MainActor.assumeIsolated { self.menuText() } }]
                 }
                 let reply = cmd == "next_request" ? pilot.poll() : work.sync { pilot.command(msg) }
                 // what the menu's cost line is built from: the size of everything handed to Claude
@@ -284,6 +289,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add("Claude Code with voice (opens Terminal)", #selector(startClaude), to: connect)
         add("Connect to an AI app").submenu = connect
+        let hasKey = pilot.apiKey() != nil
+        let key = NSMenu()
+        add(hasKey ? "Change or remove the key" : "Add a key", #selector(setKey), to: key)
+        key.addItem(.separator())
+        for (id, name) in [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5")] {
+            let price = Claude.prices[id].map { String(format: ": $%g in, $%g out per million tokens", $0.in, $0.out) } ?? ""
+            add(name + price, #selector(pickClaudeModel), to: key, checked: config.claudeModel == id, value: id)
+        }
+        add(hasKey ? "Claude API key: set" : "Claude API key: not set").submenu = key
         menu.addItem(.separator())
 
         add(AXIsProcessTrusted() ? "Accessibility: on" : "Accessibility: off. Click to turn on", AXIsProcessTrusted() ? nil : #selector(allowAccessibility))
@@ -296,8 +310,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sent = today.filter { $0["do"] as? String == "sent" }.reduce(0) { $0 + ($1["chars"] as? Int ?? 0) }
         add("Today on this Mac, free: \(count("plan")) plans, \(count("recipe")) recipes replayed")
         // about 4 characters to a token; Claude Code's own fixed overhead is not visible from here
-        add("Today with Claude: \(count("hand_off")) tasks, about \(sent / 4000)k tokens of screen text")
-        add("Claude: \(pilot.claudeConnected ? "connected" : "not connected")")
+        let onKey = today.filter { $0["do"] as? String == "hand_off" && $0["to"] as? String == "api" }.count
+        add("Today with Claude Code: \(count("hand_off") - onKey) tasks, about \(sent / 4000)k tokens of screen text")
+        if hasKey || onKey > 0 { add(Claude.spent(today)) }
+        add("Claude Code: \(pilot.claudeConnected ? "connected" : "not connected")")
         add("Memory free: \(freeGB()) of \(ProcessInfo.processInfo.physicalMemory >> 30) GB")
         menu.addItem(.separator())
 
@@ -307,6 +323,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Activity log", #selector(reveal), value: "log")
         menu.addItem(.separator())
         add("Quit Glide", #selector(quit))
+    }
+
+    /// Every line of the menu, built by the same code that runs when it is opened.
+    func menuText() -> [String] {
+        guard let menu = item.menu else { return [] }
+        menuNeedsUpdate(menu)
+        func lines(_ m: NSMenu, _ indent: String) -> [String] {
+            m.items.filter { !$0.isSeparatorItem }.flatMap { i in
+                [indent + (i.state == .on ? "(on) " : "") + i.title] + (i.submenu.map { lines($0, indent + "  ") } ?? [])
+            }
+        }
+        return lines(menu, "")
     }
 
     func save() {
@@ -323,6 +351,36 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func pickModel(_ sender: NSMenuItem) {
         config.plannerModel = sender.representedObject as? String ?? config.plannerModel
         save()
+    }
+
+    @objc func pickClaudeModel(_ sender: NSMenuItem) {
+        config.claudeModel = sender.representedObject as? String ?? config.claudeModel
+        save()
+    }
+
+    /// The person pastes their own key here. It goes straight to the Keychain: Glide never shows it, logs it or writes it to a file.
+    @objc func setKey() {
+        let had = pilot.apiKey() != nil
+        let alert = NSAlert()
+        alert.messageText = "Claude API key"
+        alert.informativeText = "Paste a key from platform.claude.com/keys/api-keys. It is kept in this Mac's Keychain and used only when a task needs Claude and no Claude Code session is listening. Anthropic bills those calls to your API account."
+        let field = KeyField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        field.placeholderString = had ? "A key is saved. Paste a new one to replace it." : "sk-ant-..."
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        if had { alert.addButton(withTitle: "Remove Key") }
+        alert.window.initialFirstResponder = field
+        alert.window.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        let answer = alert.runModal()
+        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Save with an empty field changes nothing: Anthropic shows a key only once, so one is never dropped by accident.
+        let remove = answer == .alertThirdButtonReturn
+        guard remove || (answer == .alertFirstButtonReturn && !key.isEmpty) else { return }
+        let ok = Claude.save(remove ? nil : key)
+        log.write(["do": "api_key", "status": !ok ? "error" : remove ? "removed" : "saved"])
+        flash(!ok ? "The Keychain did not take that. The key is unchanged." : remove ? "The API key is removed." : "The API key is saved in your Keychain.")
     }
 
     static let switches: [(title: String, off: String, key: WritableKeyPath<Config, Bool>)] = [
@@ -400,6 +458,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard ok == KERN_SUCCESS else { return 0 }
         let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count) + UInt64(stats.purgeable_count)
-        return Int(pages * UInt64(vm_kernel_page_size) >> 30)
+        return Int((pages * UInt64(vm_kernel_page_size)) >> 30)  // the brackets matter: >> binds tighter than * in Swift
+    }
+}
+
+/// A menu-bar app has no Edit menu, which is where Command-V comes from. Without this, a key could not be pasted in.
+final class KeyField: NSSecureTextField {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        let action: Selector? = !command ? nil : event.charactersIgnoringModifiers == "v" ? #selector(NSText.paste(_:))
+            : event.charactersIgnoringModifiers == "a" ? #selector(NSText.selectAll(_:)) : nil
+        if let action, let editor = currentEditor() { return editor.tryToPerform(action, with: self) }
+        return super.performKeyEquivalent(with: event)
     }
 }
