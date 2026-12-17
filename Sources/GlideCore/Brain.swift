@@ -236,7 +236,7 @@ public final class Brain {
         let app = screen["app"] as? String ?? ""
         var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(planner()), on this Mac").\n\n"
         if !remembered.isEmpty { s += "The user asked you to remember:\n" + remembered.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
-        if let tips = config.notes[app] { s += "Tips for \(app): \(tips)\n\n" }
+        if let tips = config.notes[app], !tips.isEmpty { s += "Tips for \(app): \(tips)\n\n" }  // a tip set to "" in the settings file is switched off
         // a tip can also belong to a site, whichever browser shows it
         let showing = screen["site"] as? String ?? ""
         for (key, tips) in config.notes.sorted(by: { $0.key < $1.key }) where key.contains(".") && (showing == key || showing.hasSuffix("." + key)) { s += "Tips for \(key): \(tips)\n\n" }

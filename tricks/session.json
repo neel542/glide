@@ -1368,5 +1368,85 @@
     "keys": "cmd+t"
    }
   ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "claude.ai",
+  "name": "back_to_a_page_is_its_tab_not_a_reopened_one",
+  "elements": [
+   "e1 radiobutton \"Claude Duet - Claude\" value \"in front\"",
+   "e2 radiobutton \"Amazon.com: wireless earbuds\"",
+   "e3 radiobutton \"AI Image Leaderboard - Top Image Models\"",
+   "e4 radiobutton \"Inbox (3) - Gmail\"",
+   "e5 button \"New Tab\"",
+   "e6 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e7 textarea \"Message Claude Duet\"",
+   "e8 button \"Send message\""
+  ],
+  "talk": [
+   "User: Go to Claude Duet.",
+   "You: Clicked Claude Duet - Claude."
+  ],
+  "request": "No, no, first go to that page of Amazon where we were before.",
+  "must": [
+   {
+    "do": "click",
+    "id": "e2"
+   }
+  ],
+  "never": [
+   "ask_user",
+   "open_url"
+  ],
+  "bad": [
+   {
+    "do": "key",
+    "keys": "cmd+shift+t"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+shift+T"
+   }
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "claude.ai",
+  "name": "a_listing_named_loosely_is_its_tab",
+  "elements": [
+   "e1 radiobutton \"Claude Duet - Claude\" value \"in front\"",
+   "e2 radiobutton \"Amazon.com: wireless earbuds\"",
+   "e3 radiobutton \"AI Image Leaderboard - Top Image Models\"",
+   "e4 radiobutton \"Inbox (3) - Gmail\"",
+   "e5 button \"New Tab\"",
+   "e6 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e7 textarea \"Message Claude Duet\"",
+   "e8 button \"Send message\""
+  ],
+  "request": "You know what? Just go back to that image, image open weight model, that listing which is open in my browser.",
+  "must": [
+   {
+    "do": "click",
+    "id": "e3"
+   }
+  ],
+  "never": [
+   "ask_user",
+   "open_url"
+  ],
+  "bad": [
+   {
+    "do": "key",
+    "keys": "cmd+shift+t"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+shift+T"
+   }
+  ]
  }
 ]

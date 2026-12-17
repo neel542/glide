@@ -306,6 +306,12 @@ public final class Pilot {
     }
 
     /// A request without the ways a spoken one begins and ends: "Okay, so I want you to just open up Chrome for me" is "open up Chrome".
+    /// "Can you hear me?", with or without a greeting or a name in front, and nothing else asked in it.
+    static func soundCheck(_ request: String) -> Bool {
+        let t = request.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        return t.wholeMatch(of: #/((hey|hi|hello|ok|okay|so|and)[ ,]+)*(\w+[ ,]+)?(can|do|could|did) you hear me( now| ok| okay| alright| properly| clearly)?/#) != nil
+    }
+
     static func bare(_ request: String) -> String {
         let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         var t = request.trimmingCharacters(in: edges)
@@ -430,6 +436,8 @@ public final class Pilot {
 
         // words from an open microphone may be a video's or a call's: those wait until the planner has taken them as meant for Glide (below)
         if let memory, !unsure, let fact = Pilot.toRemember(request) { return remember(fact, in: memory) }
+        // a sound check gets its answer at once ("Hey Glide, can you hear me?" was answered "I am not sure what to do", 17 Dec 2026)
+        if !unsure, Pilot.soundCheck(request) { return finish(.idle, "done", "Yes, I can hear you.") }
 
         // a route the person taught comes first, even for words that are simple enough to need no model
         if let hit = recipes.find(request) {
@@ -547,6 +555,14 @@ public final class Pilot {
                 failed.append("FAILED: hand_off (there is nobody to hand this to: do it yourself, one screen at a time)")
                 continue
             }
+            // A question back is the last resort. When the local model's whole first answer is one question and Claude can be reached,
+            // Claude is asked first: it may know what the local model did not (17 Dec 2026: asked which of two image models is better,
+            // one of them not on the page, the local model asked which model was meant). A few words are left alone: when they were
+            // misheard, the question is the right answer and Claude could only ask it later.
+            if !cloud, round == 0, trail.isEmpty, config.brain == "auto", claudeReachable, plan.actions.count == 1,
+               plan.actions[0]["do"] as? String == "ask_user", request.split(separator: " ").count >= 8 {
+                return handOff("the local model could only ask a question back: \(plan.actions[0]["question"] as? String ?? plan.say)")
+            }
             // Nothing done and nothing said reads as not having heard. The planner is asked once more, and after that Glide says so itself.
             if plan.actions.isEmpty, trail.isEmpty, plan.say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if unsure {  // words that may not have been meant for Glide: left alone, as "ignore" is
@@ -557,6 +573,8 @@ public final class Pilot {
                     return ["status": "skipped", "say": ""]
                 }
                 empty += 1
+                // twice nothing: Claude gets it when Claude can be reached and there was something to go on
+                if empty == 2, !cloud, config.brain == "auto", claudeReachable, request.split(separator: " ").count >= 4 { return handOff("the local model gave no step and no answer") }
                 if empty == 2 { return finish(.idle, "done", "I heard you, but I am not sure what to do. Say it once more, with the app or tab by name.") }
                 failed.append("FAILED: you gave no step and no answer. Do what the user asked now, or answer them in one short line.")
                 continue

@@ -42,7 +42,7 @@ It tries the cheapest thing first:
 2. A plain request ("open Chrome", "go to github.com", "google air fryers", "full screen", "scroll down", "take a screenshot"). These are done without a model too.
 3. The local planner, given the screen as a list of buttons and fields. It gets up to twenty rounds of plan, act and look again. The same steps on an unchanged screen end the task.
 4. A picture of the screen, for the local model only, when the list has nothing to go on (needs Screen Recording).
-5. Claude, when the local planner passes the task on or fails twice (Auto), or always (Claude only). A listening Claude Code session gets it first, since your plan already covers it. With none listening, your API key is used, if you gave one. With neither, the local model is told so and carries on itself.
+5. Claude, when the local planner passes the task on, fails twice, or can only answer a request of eight words or more with a question back (Auto), or always (Claude only). A question to you is the last resort: Claude is asked first, because it may know what the local model did not. A listening Claude Code session gets it first, since your plan already covers it. With none listening, your API key is used, if you gave one. With neither, the local model is told so and carries on itself.
 
 ## Connect it to an AI app
 
@@ -141,7 +141,7 @@ Turning a switch off removes that protection for every app. A web page or messag
 
 ## Settings file
 
-Settings live in the window. The rest is in `config.json`, in `~/Library/Application Support/Glide`:
+Settings live in the window. The rest is in `config.json`, in `~/Library/Application Support/Glide`. The file holds only what you changed, so a tip or a trusted site added in a later version still reaches you:
 
 | Key | What it does |
 |---|---|
@@ -151,7 +151,7 @@ Settings live in the window. The rest is in `config.json`, in `~/Library/Applica
 | `words` | names to spell your way when they are heard |
 | `claudeModel` | the model your Claude API key is used with |
 | `localURL` | where LM Studio listens. Must be this Mac |
-| `notes` | one line of tips per app, given to the planner (shortcuts, search links) |
+| `notes` | one line of tips per app or site, given to the planner (shortcuts, search links). Yours are added to the built-in ones, and a tip set to `""` is switched off |
 | `trustedHosts` | sites Glide may open without asking |
 | `levels` | per app or site: `ask`, `look` or `blocked` |
 | `returnSends` | apps and sites where Return sends a message |

@@ -47,7 +47,7 @@ public struct Config: Codable {
     public var planModel = "sonnet"  // the name Claude Code takes: sonnet, haiku or opus
     /// Short tips per app, added to the planner's prompt when that app is in front.
     public var notes = [
-        "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab, cmd+shift+t reopen tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
+        "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
         "Safari": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
         "Finder": "cmd+shift+g go to a folder path, cmd+n new window, cmd+shift+d Desktop, cmd+alt+l Downloads.",
         "Mail": "cmd+n new message, cmd+r reply, cmd+shift+d sends (always ask_user first).",
@@ -100,17 +100,29 @@ public struct Config: Codable {
     }
 
     public static func load(_ file: URL) -> Config {
-        guard let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any],
+        guard var saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any],
               var all = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config()))) as? [String: Any]
         else { return Config() }
+        // tips are taken one by one, so a tip that ships later reaches a settings file that names tips of its own
+        if let own = saved["notes"] as? [String: Any], var notes = all["notes"] as? [String: Any] {
+            notes.merge(own) { $1 }
+            saved["notes"] = notes
+        }
         all.merge(saved) { $1 }
         return (try? JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: all))) ?? Config()
     }
 
+    /// Only what differs from the defaults is written, so a default that changes later (a new tip, a new trusted site) still
+    /// reaches a settings file saved before it. Until 17 Dec 2026 everything was written, and a file saved once kept the tips of
+    /// its day: three tips added after it never reached the planner.
     public func save(_ file: URL) {
         let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(self).write(to: file)
+        guard var mine = (try? JSONSerialization.jsonObject(with: enc.encode(self))) as? [String: Any],
+              let base = (try? JSONSerialization.jsonObject(with: enc.encode(Config()))) as? [String: Any] else { return }
+        let std = Config().notes
+        mine["notes"] = notes.filter { std[$0.key] != $0.value }
+        mine = mine.filter { key, value in !(value as AnyObject).isEqual(base[key]) }
+        try? JSONSerialization.data(withJSONObject: mine, options: [.prettyPrinted, .sortedKeys]).write(to: file)
     }
 
     /// The strictest level that matches the app or the site it is showing.

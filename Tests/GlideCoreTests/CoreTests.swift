@@ -425,7 +425,7 @@ import Testing
     var pilot: Pilot!
     var localUp = true
     var local = passItOn
-    func ask(_ mode: String, key: String?, claude: (status: Int, body: [String: Any]) = (200, done)) -> [String: Any] {
+    func ask(_ mode: String, key: String?, claude: (status: Int, body: [String: Any]) = (200, done), request: String = "book the flight") -> [String: Any] {
         var c = Config()
         c.brain = mode
         c.plannerModel = "planner"  // named, so the local server is not asked which model it has loaded
@@ -445,7 +445,7 @@ import Testing
         pilot.history = History(file: dir.appendingPathComponent("history.jsonl"))
         // not the app in front of whoever runs the tests: a screen that moves between two rounds is not "the same screen"
         pilot.agent.fixed = ["status": "ok", "app": "Notes", "count": 1, "elements": "e1 button \"OK\""]
-        return pilot.handle("book the flight")
+        return pilot.handle(request)
     }
     func toClaude() -> [URLRequest] { sent.filter { $0.url?.host == "api.anthropic.com" } }
     func said(_ r: [String: Any]) -> String { r["say"] as? String ?? "" }
@@ -520,6 +520,16 @@ import Testing
     sent = []
     _ = pilot.handle("and the hotel too")
     #expect(toClaude().count == 1 && !String(decoding: sent[0].httpBody ?? Data(), as: UTF8.self).contains("User: book the flight"))
+
+    // A question back is the last resort. When the local model's whole answer is one question, Claude is asked first.
+    localUp = true
+    local = #"{"actions":[{"do":"ask_user","question":"Which model do you mean?"}],"say":"","done":false}"#
+    r = ask("auto", key: "test-key", request: "which of these two image models is better for product photos")
+    #expect(said(r) == "All done." && toClaude().count == 1)
+    _ = ask("auto", key: "test-key", request: "make an epic key")  // a few words, likely misheard: the question is the right answer
+    #expect(toClaude().isEmpty)
+    _ = ask("local", key: "test-key", request: "which of these two image models is better for product photos")  // nothing leaves this Mac
+    #expect(toClaude().isEmpty)
 }
 
 @Test func theNameStartsARequestAndNothingElseDoes() {
@@ -1062,6 +1072,26 @@ import Testing
     // a voice far quieter than the person's own is measured by its loud moments
     let tone = { (peak: Float) in (0..<16000).map { peak * sin(Float($0) * 0.2) } }
     #expect(abs(Utterances.loudness(tone(0.5)) - 0.5) < 0.02 && Utterances.loudness(tone(0.05)) < Utterances.loudness(tone(0.5)) / 4)
+
+    // going to an open tab never reopens a closed one on the way
+    let back = Agent.tidy([["do": "key", "keys": "cmd+shift+t"], ["do": "click", "id": "e2"]]) { $0 == "e2" }
+    #expect(back.count == 1 && back[0]["id"] as? String == "e2")
+    #expect(Agent.tidy([["do": "key", "keys": "cmd+shift+t"]]) { _ in false }.count == 1)  // asked for by itself, it stays
+
+    // a saved settings file holds only what was changed, so a tip that ships later still arrives
+    let kept = FileManager.default.temporaryDirectory.appendingPathComponent("glide-config-\(UUID().uuidString).json")
+    var mine = Config()
+    mine.speak = true
+    mine.notes["Notes"] = "my own tip"
+    mine.save(kept)
+    let written = (try? JSONSerialization.jsonObject(with: Data(contentsOf: kept))) as? [String: Any] ?? [:]
+    #expect(Set(written.keys) == ["speak", "notes"] && (written["notes"] as? [String: String]) == ["Notes": "my own tip"])
+    let again = Config.load(kept)
+    #expect(again.speak && again.notes["Notes"] == "my own tip" && again.notes["Calculator"] == Config().notes["Calculator"])
+
+    // a sound check is answered at once, and only a sound check
+    #expect(Pilot.soundCheck("Hey Glide, can you hear me?") && Pilot.soundCheck("can you hear me now") && Pilot.soundCheck("Okay, Jarvis, do you hear me?"))
+    #expect(!Pilot.soundCheck("can you hear me and open Chrome") && !Pilot.soundCheck("can you hear the music"))
 
     // the day and the hour go with a request that turns on them, and with no other
     let noon = Date(timeIntervalSince1970: 1_797_422_400)

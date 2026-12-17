@@ -327,11 +327,18 @@ public final class Agent {
 
     /// A planner sometimes closes a tab the long way round: it clicks the tab, then presses cmd+w. Written as the one step that closes
     /// that very tab, nothing depends on the click having landed first, and no other tab comes to the front on the way.
+    /// And asked to go back to a page, it sometimes presses cmd+shift+t before clicking the page's tab (17 Dec 2026, twice in one
+    /// session). That key reopens the last tab that was closed, which nobody asked for when the plan itself goes to a tab that is open.
     public static func tidy(_ actions: [[String: Any]], isTab: (String) -> Bool) -> [[String: Any]] {
         var out: [[String: Any]] = [], i = 0
-        let w = Keys.parse("cmd+w")
+        let w = Keys.parse("cmd+w"), reopen = Keys.parse("cmd+shift+t")
+        let goesToTab = actions.contains { $0["do"] as? String == "click" && ($0["id"] as? String).map(isTab) == true }
         while i < actions.count {
             let a = actions[i]
+            if goesToTab, a["do"] as? String == "key", let k = Keys.parse(a["keys"] as? String ?? ""), let reopen, k.code == reopen.code, k.flags == reopen.flags {
+                i += 1
+                continue
+            }
             if a["do"] as? String == "click", let id = a["id"] as? String, isTab(id), i + 1 < actions.count, actions[i + 1]["do"] as? String == "key",
                let k = Keys.parse(actions[i + 1]["keys"] as? String ?? ""), let w, k.code == w.code, k.flags == w.flags {
                 out.append(["do": "close_tab", "id": id])
