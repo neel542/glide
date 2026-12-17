@@ -109,7 +109,7 @@ Unlike the plugin, this path does not save a recipe after a hard task yet, so th
 
 ## Claude on your own plan, with no key
 
-Settings, Thinks with, Connected AI, "Claude, on your Claude plan". Glide then asks Claude through the Claude Code command already signed in on this Mac, so it runs on your Claude subscription and needs no API key and no terminal window left open.
+Settings, Thinks with, Connected AI, Claude. Glide then asks Claude through the Claude Code command already signed in on this Mac, so it runs on your Claude subscription and needs no API key and no terminal window left open.
 
 - **When it is used:** as the API key is: only when a task needs Claude (Hybrid), or for every plan (Connected AI only). Requests that need no thinking ("open Chrome") and saved recipes stay instant either way.
 - **What is sent:** your words, the screen as text and the steps already done. Apps marked view-only or blocked are not sent. Nothing of Claude Code's own is loaded with a call: no tools, no settings, no saved session.
@@ -160,7 +160,7 @@ Quit and reopen Glide after editing it.
 
 ## ChatGPT on your own plan
 
-Settings, Thinks with, Connected AI, "ChatGPT, on your ChatGPT plan". Glide then asks ChatGPT through the Codex command that ships inside the ChatGPT app, signed in as you. Glide holds no key and no token for it.
+Settings, Thinks with, Connected AI, ChatGPT. Glide then asks ChatGPT through the Codex command that ships inside the ChatGPT app, signed in as you. Glide holds no key and no token for it.
 
 - **When it is used:** as Claude is: only when a task needs it (Hybrid), or for every plan (Connected AI only).
 - **What is sent:** your words, the screen as text, the steps already done and the lines you asked Glide to remember. Apps marked view-only or blocked are not sent.
@@ -187,6 +187,6 @@ Measured on a Mac Studio (M5 Max, 64 GB) on 16 December 2026.
 | Light | Holo-3.1-4B, 8-bit | about 6.5 GB (5.2 planner, 1.0 sight model, app) | about 6.5 GB | 33 of 48, median 0.44 s a plan | 16 GB Macs. It plans worse and is easier to steer, so use it in Hybrid mode with the safety switches on |
 | Connected AI only | none on the Mac | 0.15 to 0.6 GB | about 1.3 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude or ChatGPT plan |
 
-Glide uses the chat model LM Studio has loaded unless you pick one in the menu under Local model. Pick the mode and the connected AI under Thinks with, or ask: "which model are you using?", "change the model to Claude", "use the local model", "switch to hybrid". Asking for Claude or ChatGPT sends all the thinking there until you ask for something else.
+Glide uses the chat model LM Studio has loaded unless you pick another under Thinks with, in the menu or in Settings. The mode and the connected AI are picked there too, or ask: "which model are you using?", "change the model to Claude", "use the local model", "switch to hybrid". Asking for Claude or ChatGPT sends all the thinking there until you ask for something else.
 
 Best hearing adds 4.1 GB on disk. The app itself stays at 0.2 to 0.6 GB; the model's file is mapped on top of that (4.3 GB shown as resident), which the system can take back when memory is short.

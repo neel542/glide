@@ -784,7 +784,7 @@ public final class Agent {
                 // Every click is looked at first, as a single click is. The first clicks may change what is under the pointer (a test's
                 // start button gives way to its click area). After that a change means the test is over and its result is up, so the
                 // clicking ends there and the result stays. It also ends when the person touches the keyboard or mouse, on "stop",
-                // Escape twice or a new request. Measured on a click-speed site: 2,651 clicks counted in its 5 seconds.
+                // Escape twice or a new request. Measured on a click-speed site: 3,000 clicks counted in its 5 seconds (18 Dec 2026).
                 let times = min(max(Int(a["times"] as? String ?? "") ?? a["times"] as? Int ?? 1, 1), 20_000)
                 guard let p = centre else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
                 try checkPoint(p, intended: el.label)

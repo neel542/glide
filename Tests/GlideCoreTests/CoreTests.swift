@@ -1160,6 +1160,16 @@ import Testing
     #expect(back.count == 1 && back[0]["id"] as? String == "e2")
     #expect(Agent.tidy([["do": "key", "keys": "cmd+shift+t"]]) { _ in false }.count == 1)  // asked for by itself, it stays
 
+    // the local model starts over each round: a site already open and in front is not opened again, a new window is not made twice
+    let reopen = Pilot.once([["do": "open_url", "url": "https://cpstest.org"], ["do": "click", "id": "e4"]], done: [["do": "open_url", "url": "https://cpstest.org"]], showing: "cpstest.org")
+    #expect(reopen.actions.count == 1 && reopen.actions[0]["id"] as? String == "e4" && reopen.dropped == ["open cpstest.org"])
+    #expect(Pilot.once([["do": "open_url", "url": "https://cpstest.org"]], done: [["do": "open_url", "url": "https://cpstest.org"]], showing: "google.com").actions.count == 1)  // another page in front: it opens
+    #expect(Pilot.once([["do": "open_url", "url": "https://www.youtube.com"]], done: [["do": "open_url", "url": "https://youtube.com"]], showing: "www.youtube.com").actions.isEmpty)
+    let window = Pilot.once([["do": "open_url", "url": "https://cpstest.org"], ["do": "key", "keys": "cmd+n"]], done: [], showing: nil).actions
+    #expect(window.first?["do"] as? String == "key" && window.last?["do"] as? String == "open_url")  // the window first, so the page opens in it
+    #expect(Pilot.once([["do": "key", "keys": "cmd+n"]], done: [["do": "key", "keys": "cmd+n"]], showing: nil).actions.isEmpty)
+    #expect(Pilot.once([["do": "key", "keys": "cmd+n"], ["do": "key", "keys": "cmd+n"]], done: [], showing: nil).actions.count == 2)  // two asked for at once stay
+
     // a saved settings file holds only what was changed, so a tip that ships later still arrives
     let kept = FileManager.default.temporaryDirectory.appendingPathComponent("glide-config-\(UUID().uuidString).json")
     var mine = Config()

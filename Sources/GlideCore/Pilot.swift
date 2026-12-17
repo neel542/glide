@@ -238,6 +238,28 @@ public final class Pilot {
     /// the box (17 Dec 2026: three parts of one message, each typed over the last). They become "add", which puts them after what
     /// the box holds, as any dictation does. Not when the person asked for the text to be changed, and not when the planner typed
     /// the earlier message again with the new words in it.
+    /// The local model starts its plan over each round: "open cpstest.org" again, a new window again (18 Dec 2026: one click test left
+    /// 13 tabs and 3 windows, and its clicks missed because each open changed the page under them). A site this request opened and
+    /// that is showing now is not opened again, a new window or tab is not made twice, and a new window asked for after its page
+    /// comes first, so the page opens in it. Returns what is left and what was dropped.
+    public static func once(_ actions: [[String: Any]], done: [[String: Any]], showing: String?) -> (actions: [[String: Any]], dropped: [String]) {
+        func site(_ host: String?) -> String? { host.map { $0.lowercased().hasPrefix("www.") ? String($0.lowercased().dropFirst(4)) : $0.lowercased() } }
+        func url(_ a: [String: Any]) -> String? { a["do"] as? String == "open_url" ? site((a["url"] as? String).flatMap(URL.init(string:))?.host) : nil }
+        func newOne(_ a: [String: Any]) -> String? {
+            guard a["do"] as? String == "key", let k = Keys.parse(a["keys"] as? String ?? "") else { return nil }
+            return ["cmd+n", "cmd+t"].first { Keys.parse($0).map { $0.code == k.code && $0.flags == k.flags } == true }
+        }
+        var out = actions, dropped: [String] = []
+        if let i = out.firstIndex(where: { url($0) != nil }), i + 1 < out.count, newOne(out[i + 1]) == "cmd+n" { out.swapAt(i, i + 1) }
+        let opened = Set(done.compactMap(url)), pressed = Set(done.compactMap(newOne)), here = site(showing)
+        out.removeAll { a in
+            if let s = url(a), opened.contains(s), s == here { dropped.append("open \(s)"); return true }
+            if let k = newOne(a), pressed.contains(k) { dropped.append("press \(k)"); return true }
+            return false
+        }
+        return (out, dropped)
+    }
+
     public static func goesOn(_ actions: [[String: Any]], after typed: (text: String, label: String)?, request: String, label: (String) -> String?) -> [[String: Any]] {
         guard let typed, request.firstMatch(of: #/(?i)\b(instead|replace|rewrite|reword|rephrase|change|shorter|longer|format|fix|correct|clear|delete|remove|erase|start over|again|translate|back)\b/#) == nil else { return actions }
         return actions.map { a in
@@ -599,6 +621,14 @@ public final class Pilot {
             plan.actions = Agent.tidy(plan.actions) { [agent] id in agent.screen.elements[id].map { $0.role == "radiobutton" && !$0.inWeb } ?? false }
             let fresh = typed.flatMap { CFAbsoluteTimeGetCurrent() - $0.at < 600 ? (text: $0.text, label: $0.label) : nil }
             plan.actions = Pilot.goesOn(plan.actions, after: fresh, request: text) { [agent] id in agent.screen.elements[id]?.label }
+            let kept = Pilot.once(plan.actions, done: trail, showing: agent.screen.host)
+            if !kept.dropped.isEmpty {
+                log.write(["do": "repeat_dropped", "steps": kept.dropped.joined(separator: ", ")])
+                let note = "Already done and showing now: \(kept.dropped.joined(separator: ", ")). Never again: go on with the rest of the request on this screen."
+                if !failed.contains(note) { failed.append(note) }
+                plan.actions = kept.actions
+                if plan.actions.isEmpty, !plan.done { continue }  // only the repeat was asked for: the planner looks again, told it is done
+            }
             log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : key == Brain.onChatGPT ? ["do": "chatgpt_plan", "model": config.chatgptModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]

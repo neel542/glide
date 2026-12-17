@@ -388,9 +388,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         DispatchQueue.global().async {  // asks LM Studio, which takes half a second when it is not running
             let models = brain.models(at: url)
             // and the two commands a connected AI is reached through: found once, and asked whether they are signed in
-            let claude = Claude.code == nil ? "Claude (install Claude Code first)" : "Claude, on your Claude plan"
+            let claude = Claude.code == nil ? "Claude (install Claude Code first)" : "Claude"
             let chatgpt = ChatGPT.code == nil ? "ChatGPT (install the ChatGPT app first)"
-                : ChatGPT.signedIn ? "ChatGPT, on your ChatGPT plan" : "ChatGPT (sign in in the ChatGPT app first)"
+                : ChatGPT.signedIn ? "ChatGPT" : "ChatGPT (sign in to the ChatGPT app first)"
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 if self.status.models != models { self.status.models = models }
                 if self.status.claudePlan != claude { self.status.claudePlan = claude }
@@ -402,18 +402,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// The window is as tall as what it shows: the list gets room, the settings only their rows. Its top edge stays where it is.
     func fit() {
         guard let w = window else { return }
-        var height: CGFloat = 640
+        var height: CGFloat = status.entries.isEmpty ? 250 : 640  // an empty list is one line, not a tall blank
         if pane == "settings" {
-            // a section is a 47 point heading and 37 points a row
-            let left = 94 + 37 * CGFloat(8 + (config.wake && !overheard.isEmpty ? 1 : 0) + (status.hasKey ? 1 : 0) - (config.brain == "connected" ? 1 : 0))
-            let off = CGFloat([status.accessibility, status.microphone, status.sight].filter { !$0 }.count)
-            height = 182 + max(left, 319 + (off > 0 ? 47 + 37 * off : 0))
+            // measured on the drawn window: the columns start 158 points down, each section takes 55 points and 37 a row
+            let (left, right) = settingsColumns
+            func tall(_ sections: [Int]) -> CGFloat { sections.reduce(0) { $0 + 55 + 37 * CGFloat($1) } }
+            height = 158 + max(tall(left), tall(right))
         }
         var f = w.frame
         guard abs(f.height - height) > 1 else { return }
         f.origin.y += f.height - height
         f.size.height = height
         w.setFrame(f, display: true, animate: w.isVisible)
+    }
+
+    /// The rows of each settings section, left column then right, under the same conditions the window shows them.
+    var settingsColumns: (left: [Int], right: [Int]) {
+        let thinks = 3 + (config.brain == "connected" ? 0 : 1) + (status.hasKey ? 1 : 0)  // mode, connected AI, local model, key, model on the key
+        let voice = 6 + (config.wake ? 1 + (overheard.isEmpty ? 0 : 1) : 0)  // shortcut, listen, name, last heard, speak, hearing, names, ignore
+        let needs = [status.accessibility, status.microphone, status.sight].filter { !$0 }.count
+        let safety = App.switches.count + (config.alwaysAllow.isEmpty ? 0 : 1)
+        let teach = 1 + (pilot.recipes.all.isEmpty ? 0 : 1)  // teach, and the saved tasks once there are some
+        return ([thinks, voice], (needs > 0 ? [needs] : []) + [safety, 1, teach])  // then overlay
     }
 
     /// The one line at the top of the window: what Glide is doing, or what it needs before it can do anything.
@@ -1043,23 +1053,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         menu.addItem(.separator())
 
         let brain = NSMenu()
-        for (key, title) in [("local", "This Mac only: nothing leaves it"), ("auto", "Hybrid: this Mac first, then the connected AI"), ("connected", "Connected AI only: no local model needed")] {
+        brain.addItem(.sectionHeader(title: "Mode"))
+        for (key, title) in [("local", "This Mac only"), ("auto", "This Mac, then the connected AI"), ("connected", "Connected AI only")] {
             add(title, #selector(pickBrain), to: brain, checked: config.brain == key, value: key)
         }
-        brain.addItem(.separator())
-        for (key, title) in [("", "Connected AI: none"), ("claude", status.claudePlan), ("chatgpt", status.chatgpt)] {
+        brain.addItem(.sectionHeader(title: "Connected AI"))
+        for (key, title) in [("", "None"), ("claude", status.claudePlan), ("chatgpt", status.chatgpt)] {
             add(title, #selector(pickConnect), to: brain, checked: config.connect == key, value: key)
         }
-        add("Thinks with").submenu = brain
-
-        let models = NSMenu()
+        brain.addItem(.sectionHeader(title: "Local model"))
         let offered = pilot.brain.models(at: config.localURL)
-        if offered.isEmpty { add("LM Studio is not running", to: models) }
+        if offered.isEmpty { add("LM Studio is not running", to: brain) }
         let planner = offered.isEmpty ? "" : pilot.brain.planner()
-        for id in offered { add(id, #selector(pickModel), to: models, checked: planner == id, value: id) }
-        add("Local model").submenu = models
-        add("Speak replies", #selector(toggleSpeak), checked: config.speak)
-        add("Best hearing (4 GB model)", #selector(toggleBestHearing), checked: config.bestHearing)
+        for id in offered { add(id, #selector(pickModel), to: brain, checked: planner == id, value: id) }
+        add("Thinks with").submenu = brain
         let safety = NSMenu()
         for (i, s) in App.switches.enumerated() { add(s.title, #selector(toggleSafety), to: safety, checked: config[keyPath: s.key]).tag = i }
         if !config.alwaysAllow.isEmpty {  // what was answered "Always allow": one click asks about each of them again
@@ -1093,7 +1100,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         if menu.items.count > before { menu.addItem(.separator()) }
 
         add(recorder.isRecording ? "Stop teaching" : "Teach a task", #selector(teach))
-        add("Recipes (\(pilot.recipes.all.count))", #selector(reveal), value: "recipes.json")
         menu.addItem(.separator())
         add("Quit Glide", #selector(quit))
     }
@@ -1164,10 +1170,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     static let switches: [(title: String, off: String, key: WritableKeyPath<Config, Bool>)] = [
         ("Ask before sending, deleting, paying or posting", "Glide will now send, delete, pay and post without asking.", \.askBeforeCommit),
-        ("Ask before typing codes or passwords into messages", "Glide will now type codes and passwords into messages without asking.", \.askBeforeSecrets),
+        ("Ask before typing codes or passwords", "Glide will now type codes and passwords into messages without asking.", \.askBeforeSecrets),
         ("Never type into password fields", "Glide can now type into password fields.", \.blockPasswordFields),
         ("Ask before opening unfamiliar links", "Glide will now open any link without asking.", \.askBeforeLinks),
-        ("App limits (view-only and blocked apps)", "Glide can now read and act in every app, including the ones on the limits list.", \.appLimits),
+        ("App limits", "Glide can now read and act in every app, including the ones on the limits list.", \.appLimits),
         ("Stop when I use the mouse or keyboard", "Glide will now keep going while you use the mouse or keyboard.", \.stopOnTouch),
     ]
 
@@ -1234,11 +1240,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         Task { await sharpen() }
     }
 
-    @objc func toggleBestHearing() { setBestHearing(!config.bestHearing) }
-
-    @objc func toggleSpeak() {
-        config.speak.toggle()
-        if !config.speak { voice.stopSpeaking() }
+    func setSpeak(_ on: Bool) {
+        config.speak = on
+        if !on { voice.stopSpeaking() }
         save()
     }
 
@@ -1261,8 +1265,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         pilot.history?.clear()
         refresh()
     }
-
-    @objc func reveal(_ sender: NSMenuItem) { showFile(sender.representedObject as? String ?? "") }
 
     func showFile(_ name: String) { NSWorkspace.shared.activateFileViewerSelecting([support.appendingPathComponent(name)]) }
 

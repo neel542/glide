@@ -129,6 +129,10 @@ Checked on 16 December 2026:
   - The usage limit: about 160 plans in a little over an hour (the three runs above and the trials before them) reached the limit of a ChatGPT plan below Pro, and ChatGPT asked for a wait of about 40 minutes. Glide showed its words as written.
   - `Tests/e2e.sh` on a test copy of this build: 36 of 36.
   - The menu, read as text from a test copy: the three modes and the connected AI are there, and settings saved before the change open as Connected AI only with Claude.
+- Added on 18 December:
+  - A whole click test asked for in words, on a test copy planning with Qwen4: "Open cpstest.org in a new Chrome window and do the 5 second click test as fast as you can." One new window, the site opened once, the 5 second test picked, then 3,000 clicks at 575 a second. The site counted 3,000 clicks in its 5 seconds, and the request took 15.4 s from asking to the result. The first try opened the site again on every round (13 tabs and 3 windows) and its clicks missed, because the local model started its plan over each time. A site the request opened, and that is showing now, is no longer opened again.
+  - The window, drawn off screen by a test copy: the Thinks with section had been cut off below the window's edge. Every section of Settings shows now, and an empty Activity list is one short line.
+  - `swift test`: 57 of 57.
 - Earlier, and not run again since: two real tasks through Claude Code and the plugin.
 
 Not tested yet:

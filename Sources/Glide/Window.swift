@@ -8,7 +8,7 @@ struct Status {
     var models: [String] = []
     var claude = false, hasKey = false, accessibility = false, microphone = false, sight = false
     /// The two AIs that can be connected, each named with what it still needs when it is not ready.
-    var claudePlan = "Claude, on your Claude plan", chatgpt = "ChatGPT, on your ChatGPT plan"
+    var claudePlan = "Claude", chatgpt = "ChatGPT"
     var entries: [Entry] = []
     var spentToday = 0.0  // dollars on the person's Claude API key today
 }
@@ -68,7 +68,7 @@ struct MainView: View {
         let entries = app.status.entries
         return VStack(alignment: .leading, spacing: 0) {
             if entries.isEmpty {
-                Text("Press \(Hotkey.label(app.config.shortcut)), then say or type what you want done. Every request is kept here with what Glide did.")
+                Text("Your requests show up here, with what Glide did.")  // how to ask is the line at the top, said once
                     .font(.system(size: 13)).foregroundStyle(.secondary).padding(16)
             } else {
                 HStack {
@@ -83,6 +83,7 @@ struct MainView: View {
                 if entries.count > 5 { ScrollView { rows(entries) } } else { rows(entries) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12)))
         .padding(.horizontal, 22).padding(.bottom, 22)
@@ -133,60 +134,56 @@ struct MainView: View {
 
     // MARK: settings
 
+    // Two columns of the same height: what Glide thinks with and how it hears on the left, what it may do and how it looks on the
+    // right. Each column's rows are counted in App.settingsColumns, which sizes the window, so a row added here is added there too.
     var settings: some View {
         HStack(alignment: .top, spacing: 0) {
             Form {
-                Section("Voice") {
-                    Toggle("Listen for the name", isOn: Binding(get: { app.config.wake }, set: { app.setWake($0) }))
-                    TextField("Name", text: app.bind(\.wakeName), prompt: Text("Jarvis"))
-                    if app.config.wake, !app.overheard.isEmpty { LabeledContent("Last heard", value: app.overheard).lineLimit(1) }
-                    Picker("Shortcut", selection: Binding(get: { app.config.shortcut }, set: { app.setShortcut($0) })) {
-                        ForEach(Hotkey.choices, id: \.self) { Text(Hotkey.label($0)).tag($0) }
-                    }
-                    Toggle("Speak replies", isOn: app.bind(\.speak))
-                    Toggle("Best hearing (a 4 GB model, fetched once)", isOn: Binding(get: { app.config.bestHearing }, set: { app.setBestHearing($0) }))
-                    // kept as typed, commas and all, so a comma can be typed: each name is trimmed where it is used
-                    TextField("Names it should know", text: Binding(get: { app.config.words.joined(separator: ",") }, set: {
-                        app.config.words = $0.components(separatedBy: ",")
-                        app.save()
-                    }), prompt: Text("Asha, Turnstile"))
-                    Toggle("Ignore talk that is not for \(app.config.wakeName)", isOn: app.bind(\.skipOthers))
-                }
-                Section("Overlay") {
-                    Picker("Size", selection: Binding(get: { app.config.overlaySize }, set: { app.setOverlaySize($0) })) {
-                        ForEach(App.sizes, id: \.key) { Text($0.title).tag($0.key) }
-                    }
-                }
                 Section("Thinks with") {
                     Picker("Mode", selection: app.bind(\.brain)) {
                         Text("This Mac only").tag("local")
-                        Text("Hybrid: this Mac, then the connected AI").tag("auto")
-                        Text("Connected AI only, no local model").tag("connected")
+                        Text("This Mac, then the connected AI").tag("auto")
+                        Text("Connected AI only").tag("connected")
                     }
                     Picker("Connected AI", selection: app.bind(\.connect)) {
                         Text("None").tag("")
                         Text(app.status.claudePlan).tag("claude")
                         Text(app.status.chatgpt).tag("chatgpt")
                     }
-                    if app.config.brain == "connected" {
-                        // no local model is asked, so none is offered
-                    } else if app.status.models.isEmpty {
-                        LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(app.config.connect.isEmpty ? .red : .secondary) }
-                    } else {
-                        Picker("Local model", selection: app.bind(\.plannerModel)) {
-                            ForEach(Array(Set(app.status.models + [app.config.plannerModel, ""])).sorted(), id: \.self) { Text($0.isEmpty ? "The one that is loaded" : $0).tag($0) }
+                    if app.config.brain != "connected" {  // with no local model asked, none is offered
+                        if app.status.models.isEmpty {
+                            LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(app.config.connect.isEmpty ? .red : .secondary) }
+                        } else {
+                            Picker("Local model", selection: app.bind(\.plannerModel)) {
+                                ForEach(Array(Set(app.status.models + [app.config.plannerModel, ""])).sorted(), id: \.self) { Text($0.isEmpty ? "The one that is loaded" : $0).tag($0) }
+                            }
                         }
                     }
-                    LabeledContent("Claude Code") {
-                        if app.status.claude { Text("Connected").foregroundStyle(.green) } else { Button("Open in Terminal") { app.startClaude() } }
-                    }
-                    LabeledContent("Claude API key") { Button(app.status.hasKey ? "Change" : "Add a key") { app.setKey() } }
+                    LabeledContent("Claude API key") { Button(app.status.hasKey ? "Change" : "Add") { app.setKey() } }
                     if app.status.hasKey {
                         Picker("Model on your key", selection: app.bind(\.claudeModel)) {
                             Text("Claude Opus 5.5").tag("claude-opus-5-5")
                             Text("Claude Sonnet 5.5").tag("claude-sonnet-5-5")
                         }
                     }
+                }
+                Section("Voice") {
+                    Picker("Shortcut", selection: Binding(get: { app.config.shortcut }, set: { app.setShortcut($0) })) {
+                        ForEach(Hotkey.choices, id: \.self) { Text(Hotkey.label($0)).tag($0) }
+                    }
+                    Toggle("Listen for the name", isOn: Binding(get: { app.config.wake }, set: { app.setWake($0) }))
+                    if app.config.wake {
+                        TextField("Name", text: app.bind(\.wakeName), prompt: Text("Jarvis"))
+                        if !app.overheard.isEmpty { LabeledContent("Last heard", value: app.overheard).lineLimit(1) }
+                    }
+                    Toggle("Speak replies", isOn: Binding(get: { app.config.speak }, set: { app.setSpeak($0) }))
+                    Toggle("Best hearing (4 GB download)", isOn: Binding(get: { app.config.bestHearing }, set: { app.setBestHearing($0) }))
+                    // kept as typed, commas and all, so a comma can be typed: each name is trimmed where it is used
+                    TextField("Names it should know", text: Binding(get: { app.config.words.joined(separator: ",") }, set: {
+                        app.config.words = $0.components(separatedBy: ",")
+                        app.save()
+                    }), prompt: Text("Asha, Turnstile"))
+                    Toggle("Ignore talk that is not for \(app.config.wakeName)", isOn: app.bind(\.skipOthers))
                 }
             }
             Form {
@@ -195,22 +192,31 @@ struct MainView: View {
                     Section("Needs you") {
                         if !app.status.accessibility { LabeledContent("Accessibility, to click and type") { Button("Turn on") { app.allowAccessibility() } } }
                         if !app.status.microphone { LabeledContent("Microphone, to speak to it") { Button("Turn on") { app.allowMicrophone() } } }
-                        if !app.status.sight { LabeledContent("Screen Recording, to look at pictures and games") { Button("Turn on") { app.allowScreen() } } }
+                        if !app.status.sight { LabeledContent("Screen Recording, to see pictures") { Button("Turn on") { app.allowScreen() } } }
                     }
                 }
                 Section("Safety") {
                     ForEach(App.switches.indices, id: \.self) { i in
                         Toggle(App.switches[i].title, isOn: Binding(get: { app.config[keyPath: App.switches[i].key] }, set: { _ in app.flipSafety(i) }))
                     }
+                    if !app.config.alwaysAllow.isEmpty {  // what was answered "Always allow" here, asked about again in one click
+                        LabeledContent("Always allowed: \(app.config.alwaysAllow.count)") { Button("Ask again") { app.forgetAlways() } }
+                    }
                 }
-                HStack {
-                    Button(app.recorder.isRecording ? "Stop teaching" : "Teach a task") { app.teach() }
-                    Button("Recipes") { app.showFile("recipes.json") }
+                Section("Overlay") {
+                    Picker("Size", selection: Binding(get: { app.config.overlaySize }, set: { app.setOverlaySize($0) })) {
+                        ForEach(App.sizes, id: \.key) { Text($0.title).tag($0.key) }
+                    }
+                }
+                Section("Teach") {
+                    LabeledContent("Do a task once, Glide repeats it") { Button(app.recorder.isRecording ? "Stop" : "Start") { app.teach() } }
+                    if app.pilot.recipes.all.count > 0 {
+                        LabeledContent("Saved tasks: \(app.pilot.recipes.all.count)") { Button("Show") { app.showFile("recipes.json") } }
+                    }
                 }
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .scrollDisabled(true)
     }
 }
