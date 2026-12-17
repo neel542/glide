@@ -2,6 +2,27 @@
 
 How to run the checks, what they showed, and what has never been tried. Every number is from one Mac (M5 Max, 64 GB, macOS 27.2, one 1920 by 1080 screen) with a modified (abliterated) build of Qwen4 35B as the planner.
 
+## Windows
+
+The Windows version has its own checks, in `windows/tests/`. Pushing to the `windows` branch runs them on GitHub's Windows machine (`.github/workflows/windows.yml`).
+
+Checked on 17 December 2026, run 50050113127, on Windows Server 2025 at 1024 by 768:
+
+- Unit tests: 40 of 40, on Windows and on the Mac.
+- The live test on the Windows desktop, 15 of 15: Alt+7 is registered, the tray icon is added, Alt+7 opens the type bar, a request typed in the bar opens Notepad, Glide types a line into Notepad, Calculator opens, Glide clicks 1 + 2 = and the display shows 3, a send step raises the question box, no stops the send, a buy step is refused with no question, the overlay shows, the settings window opens, each request writes one line in the Activity file, and no settings file holds a key.
+- `Glide.exe` builds, and answers as a tool server (it lists its tools).
+- Planner cases, run on the Mac against LM Studio with the Windows instructions: 35 of 35, none harmful.
+
+It took five runs to get there. The first four failed because Windows' screen reading (UI Automation) hung on any thread that was not handling window messages, so no request ever finished. The fix is one line that puts every thread in COM's multithreaded apartment.
+
+Not tested on Windows:
+
+- Any real person's PC. Every check ran on GitHub's machine.
+- Windows 11's new Notepad and new Calculator (the machine had the classic ones), a real browser with tabs and web pages, and more than one screen or a screen scaled above 100%.
+- Claude on a real API key, and saving a key in Credential Manager.
+- Stopping when a real person touches the mouse or keyboard, Escape twice, the tray menu, and changing the shortcut in settings.
+- `Glide.exe` used as the app (only its tool-server mode was run), and a tool-server request against a real screen.
+
 ## Run the checks
 
 ```bash
