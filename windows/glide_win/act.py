@@ -57,6 +57,7 @@ class Agent:
         return self._apps
 
     def read(self, app=None) -> dict:
+        self._moved = False  # a fresh read is what the next steps are planned on, so its ids hold
         if self.fixed:
             self.screen.app, self.screen.host, self.screen.elements = self.fixed["app"], self.fixed.get("site", ""), self.fixed["found"]
             return {k: v for k, v in self.fixed.items() if k != "found"}

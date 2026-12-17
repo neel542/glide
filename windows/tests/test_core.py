@@ -289,6 +289,12 @@ class AgentGates(unittest.TestCase):
         self.assertEqual(a.run([{"do": "click", "id": "e9"}])["status"], "error")
         self.assertEqual(a.run([{"do": "ask_user", "question": "Which one?"}])["status"], "ask_user")
 
+    def test_a_new_read_keeps_its_ids_after_an_app_was_opened(self):
+        a = self.agent(True)
+        a._moved = True  # the last request opened an app
+        a.read()
+        self.assertEqual(a.run([{"do": "click", "id": "e3"}])["status"], "denied")  # e3 still means "Buy now"
+
     def test_touching_the_mouse_stops(self):
         import time
         a = self.agent(True)

@@ -198,6 +198,7 @@ def steps():
             shot("type-bar", app.bar.w)
             winput.type_text("open notepad")
             winput.chord("Return")
+            app.done.wait(20)  # the request is still settling once the window shows
         notepad = auto.WindowControl(searchDepth=1, ClassName="Notepad")
         if not check("a request typed in the bar opens Notepad", wait(notepad.Exists, 10)):
             on_ui(app.bar.hide)
@@ -207,7 +208,7 @@ def steps():
             r = request("type the test line into Notepad")
             doc = notepad.EditControl(searchDepth=6) if notepad.EditControl(searchDepth=6).Exists(1) else notepad.DocumentControl(searchDepth=6)
             got = text_of(doc)
-            check("Glide typed the line into Notepad", LINE in got, f"result {r}, Notepad holds {got[:80]!r}")
+            check("Glide typed the line into Notepad", LINE in got, f"result {r}, Notepad holds {got[:80]!r}, steps {app.history.recent(1)}")
             shot("notepad")
 
         r = request("open calculator")
@@ -220,7 +221,7 @@ def steps():
             for c, _ in auto.WalkControl(calc, maxDepth=12):
                 if c.ControlTypeName == "TextControl":
                     texts.append(c.Name or "")
-            check("Glide clicked 1 + 2 = and the display shows 3", any(t.strip() in ("3", "Display is 3") for t in texts), f"result {r}, texts {texts[:12]}")
+            check("Glide clicked 1 + 2 = and the display shows 3", any(t.strip() in ("3", "Display is 3") for t in texts), f"result {r}, texts {texts[:12]}, steps {app.history.recent(1)}")
             shot("calculator")
 
         app.agent.fixed = fixed_screen()
