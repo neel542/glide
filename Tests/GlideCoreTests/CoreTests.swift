@@ -984,3 +984,15 @@ import Testing
     #expect(settled("Click \"Send\"", commit, "mail.google.com", "Send it."))  // the order itself still is the yes
     #expect(!Guard.buys(role: "radiobutton", label: "x") && Agent.judge(["do": "click", "id": "e1"], element: ("button", "Buy now", false), focusedRole: nil, app: "Google Chrome", host: "web.whatsapp.com", config: config, request: "buy it") != .allow)
 }
+
+@Test func aFaintRecordingIsBroughtUpAndAPopDoesNotHideIt() {
+    let tone = { (peak: Float) in (0..<16000).map { peak * sin(Float($0) * 0.2) } }
+    let faint = Utterances.leveled(tone(0.02))
+    #expect(abs((faint.map(abs).max() ?? 0) - 0.4) < 0.02)
+    #expect(Utterances.leveled(tone(0.5)) == tone(0.5))  // a normal level is left alone
+    #expect(Utterances.leveled([Float](repeating: 0.0001, count: 16000)).max() == 0.0001)  // silence is not turned into noise
+    var popped = tone(0.02)
+    popped[8000] = 1  // one pop on the line
+    let fixed = Utterances.leveled(popped)
+    #expect(abs(fixed[100...7000].map(abs).max()! - 0.4) < 0.02 && fixed[8000] == 1)
+}

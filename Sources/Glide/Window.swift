@@ -142,6 +142,7 @@ struct MainView: View {
                         ForEach(Hotkey.choices, id: \.self) { Text(Hotkey.label($0)).tag($0) }
                     }
                     Toggle("Speak replies", isOn: app.bind(\.speak))
+                    Toggle("Best hearing (a 4 GB model, fetched once)", isOn: Binding(get: { app.config.bestHearing }, set: { app.setBestHearing($0) }))
                     Toggle("Ignore talk that is not for \(app.config.wakeName)", isOn: app.bind(\.skipOthers))
                 }
                 Section("Overlay") {

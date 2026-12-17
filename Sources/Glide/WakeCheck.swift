@@ -139,8 +139,11 @@ func runHearCheck(_ args: [String]) -> Int32 {
         func bare(_ s: String) -> [String] { s.lowercased().replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let edits: ([String], [String]) -> Int = Sentences.edits
         do {
+            if let q = ProcessInfo.processInfo.environment["GLIDE_QUICK"] {
+                Voice.quick = ["v2": .v2, "v3": .v3, "redux": .redux, "ultra": .ultra, "phonon2": .phonon2][q]
+            }
             try await voice.prepare(speaking: args.first != "--files")
-            try await voice.prepareSharp()
+            try await voice.prepareSharp(best: ProcessInfo.processInfo.environment["GLIDE_SHARP"] == "2.0")  // the full-size model, to compare
             var clips: [(samples: [Float], rate: Double, said: String, by: String)] = []
             func load(_ url: URL, _ said: String, _ by: String) throws {
                 let file = try AVAudioFile(forReading: url)
@@ -169,6 +172,7 @@ func runHearCheck(_ args: [String]) -> Int32 {
             for by in Array(Set(clips.map(\.by))).sorted() {
                 // words wrong per model: the quick one, the stronger one clean, and the stronger one word for word
                 var wrong = (quick: 0, clean: 0, verbatim: 0), total = 0, ms = (quick: 0.0, sharp: 0.0), seconds = 0.0, n = 0
+                var alone = 0, fellBack = 0, either = 0, whole = (quick: 0, clean: 0, alone: 0)  // the stronger one unchecked; clips with every word right
                 for c in clips where c.by == by {
                     let want = bare(c.said)
                     var t = CFAbsoluteTimeGetCurrent()
@@ -178,14 +182,20 @@ func runHearCheck(_ args: [String]) -> Int32 {
                     let clean = try await voice.hear(c.samples, rate: c.rate, sharp: true).text
                     ms.sharp += (CFAbsoluteTimeGetCurrent() - t) * 1000
                     let verbatim = try await voice.hear(c.samples, rate: c.rate, sharp: true, clean: false).text
+                    let unchecked = try await voice.hear(c.samples, rate: c.rate, sharp: true, unchecked: true).text
+                    alone += edits(want, bare(unchecked))
+                    if unchecked != clean { fellBack += 1 }
+                    whole = (whole.quick + (bare(quick) == want ? 1 : 0), whole.clean + (bare(clean) == want ? 1 : 0), whole.alone + (bare(unchecked) == want ? 1 : 0))
+                    if bare(quick) == want || bare(clean) == want { either += 1 }
                     wrong = (wrong.quick + edits(want, bare(quick)), wrong.clean + edits(want, bare(clean)), wrong.verbatim + edits(want, bare(verbatim)))
                     total += want.count
                     seconds += Double(c.samples.count) / c.rate
                     n += 1
-                    if bare(quick) != bare(clean), n <= 400 { print("  said:  \(c.said)\n  quick: \(quick)\n  sharp: \(clean)") }
+                    if bare(quick) != bare(clean), n <= 400, ProcessInfo.processInfo.environment["GLIDE_BRIEF"] == nil { print("  said:  \(c.said)\n  quick: \(quick)\n  sharp: \(clean)") }
                 }
                 func rate(_ w: Int) -> String { String(format: "%.1f%%", 100 * Double(w) / Double(max(total, 1))) }
                 print("\(by): \(n) clips, \(total) words. Word error rate: quick \(rate(wrong.quick)) | stronger, clean \(rate(wrong.clean)) | stronger, word for word \(rate(wrong.verbatim))")
+                print("\(by): stronger without the check against the quick one \(rate(alone)), which the check replaced in \(fellBack) clips. Clips with every word right: quick \(whole.quick) | stronger \(whole.clean) | stronger unchecked \(whole.alone) | either of the two \(either) of \(n)")
                 // the stronger pass runs the quick one first (its check against made-up words), so its time holds both
                 print("\(by): per clip of \(String(format: "%.1f", seconds / Double(max(n, 1)))) s: quick \(Int(ms.quick / Double(max(n, 1)))) ms | stronger \(Int(ms.sharp / Double(max(n, 1)))) ms")
             }

@@ -29,6 +29,9 @@ public struct Config: Codable {
     public var skipOthers = true
     /// The speech model. "english" hears English only, so no word of another language is mixed in; "many" hears 25 European languages.
     public var speech = "english"
+    /// The full-size model writes what was said (about 4 GB on disk, fetched once) in place of the small one. It gets about half
+    /// as many words wrong from a headset microphone. On by default where there is the memory for it.
+    public var bestHearing = ProcessInfo.processInfo.physicalMemory >= 32 << 30
     /// The two keys that call Glide from any app: it listens and its type bar opens. Written as Glide's own key steps are.
     public var shortcut = "option+7"
     public var localURL = "http://localhost:1234"

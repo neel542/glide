@@ -15,6 +15,17 @@ public struct Utterances {
 
     public init() {}
 
+    /// A faint recording brought up to a normal level, as a headset's microphone in call mode can deliver one.
+    /// Loudness is taken from its loud moments and not from its one loudest sample, so a pop on the line does not hide a quiet voice.
+    public static func leveled(_ samples: [Float]) -> [Float] {
+        guard samples.count > 1600 else { return samples }
+        let some = stride(from: 0, to: samples.count, by: 16).map { abs(samples[$0]) }.sorted()
+        let loud = some[some.count * 995 / 1000]
+        guard loud > 0.0005, loud < 0.2 else { return samples }  // silence stays silence, and a normal level is left alone
+        let gain = 0.4 / loud
+        return samples.map { max(-1, min(1, $0 * gain)) }
+    }
+
     /// The thing being said right now, from its start, or nil between two of them.
     public var sofar: [Float]? { speaking ? clip : nil }
 

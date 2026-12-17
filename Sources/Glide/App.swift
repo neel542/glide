@@ -30,6 +30,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     var turn = 0  // goes up when "stop" or a typed request arrives, so what was said and still waits its turn is dropped
     var spoken = 0  // goes up with each thing said in a session, so only a silent session ends itself
     var utterance = 0  // goes up as each thing said ends, so a look at its words that comes back late is dropped
+    /// The stronger model's reading of the thing being said, begun during its last pause: how many samples it was given, two of
+    /// them to know the clip by, and the reading on its way.
+    var early: (count: Int, middle: Float, last: Float, reading: Task<(text: String, words: [Word])?, Never>)?
+    var earlyBusy = false  // one such reading at a time: a speaker who pauses often does not stack them up
     var startedUntil = 0.0  // seconds into the thing being said that Glide has already started on
     var partBusy = false  // one look at the words so far at a time
     var warmedFor = -1  // the thing being said for which the screen was already loaded into the planner
@@ -182,8 +186,36 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     reply["shortcut"] = held
                     reply["presses"] = presses
                     reply["speech"] = self.voice.isSharp ? "two models" : "quick model only"  // has the stronger speech model loaded?
+                    reply["strong"] = self.voice.isBest ? "full" : self.voice.isSharp ? "small" : "none"  // which stronger model is loaded
                     reply["hearing"] = hearing
                     reply["plan"] = Claude.code != nil  // is the Claude Code command there for this app to call? (the switch is "claudePlan" in the settings)
+                    return reply
+                }
+                if self.testCopy, cmd == "hear_clip", let path = msg["path"] as? String {
+                    // A test copy only: a recording read as the microphone's would be, first a quarter second into the pause
+                    // after it and then, when the pause has run out, as the finished thing said. Answers with the words and the wait.
+                    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+                          let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+                          (try? file.read(into: buffer)) != nil, let channel = buffer.floatChannelData?[0] else { return ["status": "error", "detail": "cannot read \(path)"] }
+                    let rate = file.processingFormat.sampleRate, pause = msg["pause"] as? Double ?? 0.9
+                    let clip = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+                    let quiet = { (seconds: Double) in [Float](repeating: 0, count: Int(rate * seconds)) }
+                    if msg["early"] as? Bool != false {
+                        DispatchQueue.main.sync { MainActor.assumeIsolated { self.readEarly(clip + quiet(0.25), rate) } }
+                    }
+                    Thread.sleep(forTimeInterval: max(0, pause - 0.25))
+                    // read only: nothing is asked of a planner and nothing shows on screen
+                    let done = DispatchSemaphore(value: 0)
+                    nonisolated(unsafe) var reply: [String: Any] = [:]
+                    Task { @MainActor in
+                        let begun = self.early, t0 = CFAbsoluteTimeGetCurrent()
+                        self.early = nil
+                        let r = await self.reading(of: clip + quiet(pause), rate, sharp: true, begun: begun)
+                        reply = ["status": "ok", "text": r.heard?.text ?? "", "early": r.early, "ms": Int((CFAbsoluteTimeGetCurrent() - t0) * 1000),
+                                 "model": self.voice.isBest ? "full" : self.voice.isSharp ? "small" : "quick"]
+                        done.signal()
+                    }
+                    done.wait()
                     return reply
                 }
                 if self.testCopy, cmd == "call" || cmd == "hear" {  // a test copy only, which never opens a microphone: the shortcut, and a thing said in its session (or, with "typed", typed)
@@ -232,9 +264,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 wait()
                 // The stronger speech model writes each finished thing said. It is fetched once (about 590 MB) and until it is
                 // there, and whenever it cannot be had, the quick model does it alone. A test copy has no microphone to hear with.
-                if !testCopy, config.speech == "english" {
-                    do { try await voice.prepareSharp() } catch { log.write(["do": "voice", "status": "quick model only", "detail": "\(error)"]) }
-                }
+                // (GLIDE_HEAR lets a test copy load it too, to be played recordings over its socket.)
+                if !testCopy || ProcessInfo.processInfo.environment["GLIDE_HEAR"] != nil, config.speech == "english" { await sharpen() }
             } catch {
                 log.write(["do": "voice", "status": "error", "detail": "\(error)"])
             }
@@ -589,10 +620,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         let session = hearing, armed = Date() < armedUntil, from = startedUntil
         startedUntil = 0
         let busy = !(armed || shown == .idle)  // with a task, a question or a message: by name, only "stop" gets through then
+        let begun = early, t0 = CFAbsoluteTimeGetCurrent()
+        early = nil
         Task {
             // what is acted on is written by the stronger model; words only listened to for the name stay with the quick one
-            let heard = try? await voice.hear(clip, rate: rate, sharp: session || armed)
+            let (heard, reused) = await reading(of: clip, rate, sharp: session || armed, begun: session ? begun : nil)
             let text = (heard?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // How the microphone delivered it, in numbers and never in words: a faint voice, a loud room or a clipped signal
+            // can then be told apart from a speech model that simply wrote it wrong.
+            let dB = { (x: Float) in Int((20 * log10(max(x, 1e-5))).rounded()) }
+            log.write(["do": "clip", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "rate": Int(rate), "chars": text.count,
+                       "ms": Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), "early": reused, "model": voice.isBest ? "full" : voice.isSharp ? "small" : "quick",
+                       "peak": dB(clip.reduce(0) { max($0, abs($1)) }), "level": dB((clip.reduce(0) { $0 + $1 * $1 } / Float(max(clip.count, 1))).squareRoot()),
+                       "room": dB(voice.waiting.room)])
             let named = Wake.command(in: text, name: config.wakeName)
             // a first sentence started while the rest was still being said is taken off the front
             let left = from > 0 ? Sentences.text(heard?.words ?? [], after: from) : text
@@ -613,12 +653,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         }
     }
 
+    /// The stronger model starts on the words a quarter second into the pause that may end them, so its 0.8 s are spent while
+    /// Glide waits for the pause to run out. If the speaker goes on instead, this reading is simply not used.
+    func readEarly(_ clip: [Float], _ rate: Double) {
+        guard voice.isSharp, !earlyBusy, !clip.isEmpty else { return }
+        earlyBusy = true
+        early = (clip.count, clip[clip.count / 2], clip[clip.count - 1], Task {
+            let heard = try? await voice.hear(clip, rate: rate, sharp: true)
+            earlyBusy = false
+            return heard
+        })
+    }
+
+    /// The words of a finished clip, written by the stronger model when `sharp`. A reading begun during the pause stands for it
+    /// when the clip is that same sound with silence after it.
+    func reading(of clip: [Float], _ rate: Double, sharp: Bool, begun: (count: Int, middle: Float, last: Float, reading: Task<(text: String, words: [Word])?, Never>)?) async -> (heard: (text: String, words: [Word])?, early: Bool) {
+        if let b = begun, b.count <= clip.count, clip.count - b.count < Int(rate * 2), clip[b.count / 2] == b.middle, clip[b.count - 1] == b.last,
+           let heard = await b.reading.value {
+            return (heard, true)
+        }
+        return (try? await voice.hear(clip, rate: rate, sharp: sharp), false)
+    }
+
     /// A quarter second into a pause. A request Glide knows by heart ("open Chrome") ends after a short pause, and words the speech
     /// model left open ("open four windows and") are given longer, so one request is not cut in two.
     // Measured (Glide pause-check): the speech model closes 45 of 64 clips cut mid-sentence with a full stop, so a full stop proves
     // nothing and never shortens the pause. What it leaves open was unfinished every time (0 of 10 whole sentences).
     func paused(_ clip: [Float], _ rate: Double, _ tag: Int) {
         guard hearing else { return }
+        readEarly(clip, rate)
         Task {
             guard let heard = try? await voice.hear(clip, rate: rate) else { return }
             let left = Sentences.text(heard.words, after: startedUntil)
@@ -949,6 +1012,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         for id in offered { add(id, #selector(pickModel), to: models, checked: config.plannerModel == id, value: id) }
         add("Local model").submenu = models
         add("Speak replies", #selector(toggleSpeak), checked: config.speak)
+        add("Best hearing (4 GB model)", #selector(toggleBestHearing), checked: config.bestHearing)
         let safety = NSMenu()
         for (i, s) in App.switches.enumerated() { add(s.title, #selector(toggleSafety), to: safety, checked: config[keyPath: s.key]).tag = i }
         if !config.alwaysAllow.isEmpty {  // what was answered "Always allow": one click asks about each of them again
@@ -1097,6 +1161,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard FileManager.default.isExecutableFile(atPath: script.path) else { return flash("The Claude plugin is not installed. Run build.sh install.") }
         NSWorkspace.shared.open([script], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration())
     }
+
+    /// Loads the stronger speech model the settings ask for. The full-size one is slower to load and 4 GB to fetch the first
+    /// time, so the small one is loaded first and serves until it is ready; if the full one cannot be had, the small one stays.
+    func sharpen() async {
+        do {
+            if !voice.isSharp || !config.bestHearing { try await voice.prepareSharp() }
+            if config.bestHearing { try await voice.prepareSharp(best: true) }
+            // one read of silence now: measured, a model's first read takes 1.1 s and every later one 0.8 s
+            _ = try? await voice.hear([Float](repeating: 0, count: 16_000), rate: 16_000, sharp: true)
+            log.write(["do": "voice", "status": voice.isBest ? "full model" : "small model"])
+        } catch {
+            log.write(["do": "voice", "status": voice.isSharp ? "small model" : "quick model only", "detail": "\(error)"])
+        }
+    }
+
+    func setBestHearing(_ on: Bool) {
+        config.bestHearing = on
+        save()
+        Task { await sharpen() }
+    }
+
+    @objc func toggleBestHearing() { setBestHearing(!config.bestHearing) }
 
     @objc func toggleSpeak() {
         config.speak.toggle()

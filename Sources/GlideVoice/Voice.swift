@@ -51,21 +51,40 @@ public final class Voice {
         }
     }
 
-    /// The second, stronger speech model (Cohere Transcribe 2.0 Nano, about 590 MB, fetched once from the speech library's own
-    /// store). It writes the finished thing said, as clean text with no "um" and no false starts; the quick model keeps the live
-    /// words and the pauses. Without it everything works as before, on the quick model alone.
-    public func prepareSharp() async throws {
-        guard !isSharp else { return }
-        let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FluidAudio/Models")
-        let dir = home.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
+    /// The second, stronger speech model, fetched once from the speech library's own store. It writes the finished thing said, as
+    /// clean text with no "um" and no false starts; the quick model keeps the live words and the pauses. Without it everything
+    /// works as before, on the quick model alone.
+    /// `best`: Cohere Transcribe 2.0 at full size (about 4.1 GB) in place of its Nano (about 590 MB). Measured on 120 Indian-accent
+    /// recordings made faint, noisy and fast like a headset in call mode: 8.0% of words wrong against 16.3%, and whole sentences
+    /// right 70 against 46. It takes about 0.8 s a clip against 0.2 s, which the app spends inside the speaker's own pause.
+    public func prepareSharp(best: Bool = false) async throws {
+        guard lock.withLock({ sharp == nil || isBestLoaded != best }) else { return }
+        let repo: Repo = best ? .cohereTranscribe2Coreml : .cohereTranscribe2NanoCoreml
+        let dir = Voice.store.appendingPathComponent(repo.folderName)
         if !FileManager.default.fileExists(atPath: dir.appendingPathComponent(ModelNames.CohereTranscribe.vocab).path) {
-            try await ModelHub.download(.cohereTranscribe2NanoCoreml, to: home)
+            try await ModelHub.download(repo, to: Voice.store)
         }
-        let loaded = (CoherePipeline(), try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir, model: .transcribe2Nano))
-        lock.withLock { sharp = loaded }
+        let loaded = (CoherePipeline(), try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir, model: best ? .transcribe2 : .transcribe2Nano))
+        lock.withLock {
+            sharp = loaded
+            isBestLoaded = best
+        }
     }
 
+    private static let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FluidAudio/Models")
+    private var isBestLoaded = false  // guarded by lock
+    /// The full-size stronger model is the one loaded.
+    public var isBest: Bool { lock.withLock { sharp != nil && isBestLoaded } }
+    /// The full-size model is already on this Mac, so choosing it downloads nothing.
+    public static var hasBest: Bool {
+        FileManager.default.fileExists(atPath: store.appendingPathComponent(Repo.cohereTranscribe2Coreml.folderName).appendingPathComponent(ModelNames.CohereTranscribe.vocab).path)
+    }
+
+    /// For measuring: another model of the quick one's family in its place (`GLIDE_QUICK=ultra Glide hear-check ...`).
+    nonisolated(unsafe) public static var quick: AsrModelVersion?
+
     private static func models(english: Bool) async throws -> AsrModels {
+        if let quick { return try await AsrModels.downloadAndLoad(version: quick) }
         if english, let m = try? await AsrModels.downloadAndLoad(version: .v2) { return m }
         return try await AsrModels.downloadAndLoad(version: .v3)
     }
@@ -81,8 +100,12 @@ public final class Voice {
 
     /// What was said, and each word with the seconds into the clip at which it began and ended.
     /// `sharp`: the finished thing said, so the stronger model writes it when it is loaded (`clean`: without "um" and false starts).
-    public func hear(_ raw: [Float], rate: Double, sharp wanted: Bool = false, clean: Bool = true) async throws -> (text: String, words: [Word]) {
+    /// `unchecked`: the stronger model's words even where the quick one heard a different amount (for measuring that check).
+    public func hear(_ raw: [Float], rate: Double, sharp wanted: Bool = false, clean: Bool = true, unchecked: Bool = false) async throws -> (text: String, words: [Word]) {
         var samples = try AudioConverter().resample(raw, from: rate)
+        // Measured on 120 recordings made faint, noisy and fast like a headset in call mode: the stronger model got 60 whole
+        // sentences right with this and 46 without. (GLIDE_LEVEL=0 leaves it out, for measuring.)
+        if ProcessInfo.processInfo.environment["GLIDE_LEVEL"] != "0" { samples = Utterances.leveled(samples) }
         // Parakeet rejects clips under its minimum length; a quick tap is padded with silence instead of failing.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
         if samples.count < minimum { samples += [Float](repeating: 0, count: minimum - samples.count) }
@@ -92,7 +115,7 @@ public final class Voice {
         // shortcut: one 35 s window of the stronger model; a longer thing said stays with the quick one. Use transcribeLong if that matters.
         if wanted, let sharp = lock.withLock({ self.sharp }), samples.count <= 35 * 16_000,
            let r = try? await sharp.pipeline.transcribe(audio: samples, models: sharp.models, language: .english, transcriptMode: clean ? .clean : .verbatim),
-           let timings = r.tokenTimings, Sentences.agree(quick: result.text, sharp: r.text) {
+           let timings = r.tokenTimings, unchecked || Sentences.agree(quick: result.text, sharp: r.text) {
             return (r.text, buildWordTimings(from: timings).map { ($0.word, $0.startTime, $0.endTime) })
         }
         return (result.text, buildWordTimings(from: result.tokenTimings ?? []).map { ($0.word, $0.startTime, $0.endTime) })
