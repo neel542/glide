@@ -194,7 +194,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                     reply["speech"] = self.voice.isSharp ? "two models" : "quick model only"  // has the stronger speech model loaded?
                     reply["strong"] = self.voice.isBest ? "full" : self.voice.isSharp ? "small" : "none"  // which stronger model is loaded
                     reply["hearing"] = hearing
-                    reply["plan"] = Claude.code != nil  // is the Claude Code command there for this app to call? (the switch is "claudePlan" in the settings)
+                    // are the two commands there for this app to call? (which one is used is "connect" in the settings)
+                    reply["plan"] = Claude.code != nil
+                    reply["chatgpt"] = ChatGPT.code != nil
                     return reply
                 }
                 if self.testCopy, cmd == "hear_clip", let path = msg["path"] as? String {
@@ -381,7 +383,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         let brain = pilot.brain, url = config.localURL
         DispatchQueue.global().async {  // asks LM Studio, which takes half a second when it is not running
             let models = brain.models(at: url)
-            DispatchQueue.main.async { MainActor.assumeIsolated { if self.status.models != models { self.status.models = models } } }
+            // and the two commands a connected AI is reached through: found once, and asked whether they are signed in
+            let claude = Claude.code == nil ? "Claude (install Claude Code first)" : "Claude, on your Claude plan"
+            let chatgpt = ChatGPT.code == nil ? "ChatGPT (install the ChatGPT app first)"
+                : ChatGPT.signedIn ? "ChatGPT, on your ChatGPT plan" : "ChatGPT (sign in in the ChatGPT app first)"
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if self.status.models != models { self.status.models = models }
+                if self.status.claudePlan != claude { self.status.claudePlan = claude }
+                if self.status.chatgpt != chatgpt { self.status.chatgpt = chatgpt }
+            } }
         }
     }
 
@@ -391,7 +401,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         var height: CGFloat = 640
         if pane == "settings" {
             // a section is a 47 point heading and 37 points a row
-            let left = 94 + 37 * CGFloat(8 + (config.wake && !overheard.isEmpty ? 1 : 0) + (status.hasKey ? 1 : 0))
+            let left = 94 + 37 * CGFloat(8 + (config.wake && !overheard.isEmpty ? 1 : 0) + (status.hasKey ? 1 : 0) - (config.brain == "connected" ? 1 : 0))
             let off = CGFloat([status.accessibility, status.microphone, status.sight].filter { !$0 }.count)
             height = 182 + max(left, 319 + (off > 0 ? 47 + 37 * off : 0))
         }
@@ -407,13 +417,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         switch shown {
         case .listening: return "Listening"
         case .thinkingLocal: return "Thinking on this Mac"
-        case .thinkingClaude: return "Asking Claude"
+        case .thinkingClaude: return "Asking \(config.connect == "chatgpt" ? "ChatGPT" : "Claude")"
         case .acting: return "Working"
         case .waiting: return "Waiting for you"
         default: break
         }
         if !status.accessibility { return "Turn on Accessibility so Glide can click and type" }
-        if status.models.isEmpty, config.brain != "claude" { return "Open LM Studio and load a model" }
+        // what is missing before anything can be planned: a local model, or an AI to connect
+        let nothingConnected = config.connect.isEmpty && !status.hasKey && !status.claude
+        if config.brain == "connected", nothingConnected { return "Pick a connected AI in Settings" }
+        if status.models.isEmpty, config.brain == "local" || (config.brain == "auto" && nothingConnected) {
+            return config.brain == "local" ? "Open LM Studio and load a model" : "Open LM Studio and load a model, or pick a connected AI in Settings"
+        }
         return "Press \(Hotkey.label(config.shortcut)), then say or type it" + (config.wake ? ", or say \"\(config.wakeName)\"" : "")
     }
 
@@ -533,7 +548,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     /// Loads the screen in front into the local planner while nothing is being asked, so the next plan has only the request to read.
     func warm() {
-        guard busy == 0, !warming, config.brain != "claude", let pilot else { return }
+        guard busy == 0, !warming, config.brain != "connected", let pilot else { return }
         warming = true
         let warmer = warmer
         work.async {
@@ -1024,10 +1039,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         menu.addItem(.separator())
 
         let brain = NSMenu()
-        for (key, title) in [("auto", "Auto: local first, Claude when needed"), ("local", "Local only: nothing leaves this Mac"), ("claude", "Claude only")] {
+        for (key, title) in [("local", "This Mac only: nothing leaves it"), ("auto", "Hybrid: this Mac first, then the connected AI"), ("connected", "Connected AI only: no local model needed")] {
             add(title, #selector(pickBrain), to: brain, checked: config.brain == key, value: key)
         }
-        add("Brain").submenu = brain
+        brain.addItem(.separator())
+        for (key, title) in [("", "Connected AI: none"), ("claude", status.claudePlan), ("chatgpt", status.chatgpt)] {
+            add(title, #selector(pickConnect), to: brain, checked: config.connect == key, value: key)
+        }
+        add("Thinks with").submenu = brain
 
         let models = NSMenu()
         let offered = pilot.brain.models(at: config.localURL)
@@ -1050,7 +1069,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             add(title, #selector(connectTo), to: connect, value: key)
         }
         add("Claude Code with voice (opens Terminal)", #selector(startClaude), to: connect)
-        add("Connect to an AI app").submenu = connect
+        add("Use Glide from another app").submenu = connect
         let hasKey = pilot.apiKey() != nil
         let key = NSMenu()
         add(hasKey ? "Change or remove the key" : "Add a key", #selector(setKey), to: key)
@@ -1095,6 +1114,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
 
     @objc func pickBrain(_ sender: NSMenuItem) {
         config.brain = sender.representedObject as? String ?? "auto"
+        save()
+    }
+
+    @objc func pickConnect(_ sender: NSMenuItem) {
+        config.connect = sender.representedObject as? String ?? ""
         save()
     }
 

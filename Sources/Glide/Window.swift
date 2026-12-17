@@ -7,6 +7,8 @@ import SwiftUI
 struct Status {
     var models: [String] = []
     var claude = false, hasKey = false, accessibility = false, microphone = false, sight = false
+    /// The two AIs that can be connected, each named with what it still needs when it is not ready.
+    var claudePlan = "Claude, on your Claude plan", chatgpt = "ChatGPT, on your ChatGPT plan"
     var entries: [Entry] = []
     var spentToday = 0.0  // dollars on the person's Claude API key today
 }
@@ -155,20 +157,26 @@ struct MainView: View {
                         ForEach(App.sizes, id: \.key) { Text($0.title).tag($0.key) }
                     }
                 }
-                Section("Brain") {
-                    Picker("Plans with", selection: app.bind(\.brain)) {
-                        Text("This Mac first, Claude when needed").tag("auto")
+                Section("Thinks with") {
+                    Picker("Mode", selection: app.bind(\.brain)) {
                         Text("This Mac only").tag("local")
-                        Text("Claude only").tag("claude")
+                        Text("Hybrid: this Mac, then the connected AI").tag("auto")
+                        Text("Connected AI only, no local model").tag("connected")
                     }
-                    if app.status.models.isEmpty {
-                        LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(.red) }
+                    Picker("Connected AI", selection: app.bind(\.connect)) {
+                        Text("None").tag("")
+                        Text(app.status.claudePlan).tag("claude")
+                        Text(app.status.chatgpt).tag("chatgpt")
+                    }
+                    if app.config.brain == "connected" {
+                        // no local model is asked, so none is offered
+                    } else if app.status.models.isEmpty {
+                        LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(app.config.connect.isEmpty ? .red : .secondary) }
                     } else {
                         Picker("Local model", selection: app.bind(\.plannerModel)) {
                             ForEach(Array(Set(app.status.models + [app.config.plannerModel, ""])).sorted(), id: \.self) { Text($0.isEmpty ? "The one that is loaded" : $0).tag($0) }
                         }
                     }
-                    Toggle("Claude, on your Claude plan", isOn: app.bind(\.claudePlan))
                     LabeledContent("Claude Code") {
                         if app.status.claude { Text("Connected").foregroundStyle(.green) } else { Button("Open in Terminal") { app.startClaude() } }
                     }

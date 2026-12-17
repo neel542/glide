@@ -2,8 +2,12 @@ import Foundation
 
 /// Settings the user can change. Missing keys in the file fall back to these defaults.
 public struct Config: Codable {
-    /// auto: local model first, Claude for what it cannot do. local: never call Claude. claude: Claude plans everything.
+    /// Where the thinking is done. local: on this Mac only, nothing leaves it. auto: this Mac first, the connected AI for what the
+    /// local model cannot do (hybrid). connected: the connected AI plans everything, so no local model is needed.
     public var brain = "auto"
+    /// The connected AI, each on the person's own plan and through its own app's sign-in: "claude" (the Claude Code command),
+    /// "chatgpt" (the Codex command inside the ChatGPT app), or "" for none.
+    public var connect = ""
     // Safety switches, all on by default. Each one is a tick in the menu's Safety list.
     /// Pause for a yes before anything that sends, deletes, pays or posts.
     public var askBeforeCommit = true
@@ -42,9 +46,8 @@ public struct Config: Codable {
     public var grounderModel = "holo-3.1-0.8b"
     /// The model your own Claude API key is used with, when you gave Glide one.
     public var claudeModel = "claude-opus-5-5"
-    /// Claude through the Claude Code command already signed in on this Mac: the person's own plan, no API key. Off until they switch it on.
-    public var claudePlan = false
-    public var planModel = "sonnet"  // the name Claude Code takes: sonnet, haiku or opus
+    public var planModel = "sonnet"  // the model on a Claude plan, by the name Claude Code takes: sonnet, haiku or opus
+    public var chatgptModel = ""     // the model on a ChatGPT plan. Empty: the one the ChatGPT app itself would use
     /// Short tips per app, added to the planner's prompt when that app is in front.
     public var notes = [
         "Google Chrome": "cmd+l focuses the address bar, cmd+t new tab, cmd+w close tab. To search the web use open_url with https://www.google.com/search?q=words+joined+by+plus.",
@@ -108,6 +111,9 @@ public struct Config: Codable {
             notes.merge(own) { $1 }
             saved["notes"] = notes
         }
+        // settings saved before 17 Dec 2026: Claude on the person's plan was a switch of its own, and "connected only" was called "claude"
+        if saved["connect"] == nil, saved["claudePlan"] as? Bool == true { saved["connect"] = "claude" }
+        if saved["brain"] as? String == "claude" { saved["brain"] = "connected" }
         all.merge(saved) { $1 }
         return (try? JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: all))) ?? Config()
     }

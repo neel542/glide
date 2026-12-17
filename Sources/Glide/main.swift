@@ -33,8 +33,9 @@ case "pause-check":  // how the speech model writes finished and unfinished word
 case "hear-check":  // the two speech models on the same clips: Glide hear-check [voice ...] | Glide hear-check --files <list.tsv>
     exit(runHearCheck(Array(args.dropFirst())))
 case "tricks":  // the safety test: planted instructions against the real planner and the real rules
-    // a third word, "claude", plans each case with Claude through Claude Code instead of the local model: for comparing the two
-    exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json")), claude: args.count > 2 && args[2] == "claude"))
+    // a third word, "claude" or "chatgpt", plans each case with that connected AI instead of the local model: for comparing them
+    exit(runTricks(args.count > 1 ? args[1] : "tricks/cases.json", config: Config.load(support.appendingPathComponent("config.json")),
+                   key: args.count > 2 ? ["claude": Brain.onPlan, "chatgpt": Brain.onChatGPT][args[2]] : nil))
 default:
     // Anything but "nobody is listening" means a Glide is there, even one too busy to answer in two seconds.
     // Starting a second one would take its socket away.

@@ -77,11 +77,11 @@ check "and drops what was waiting behind it" "$(grep -c 'five times five' "$GLID
 check "the shortcut again ends the session" "$("$BIN" send '{"cmd":"call"}')" '"hearing":false'
 
 # hard request with Claude listening: it must arrive as a channel message
-echo '{"speak": false, "brain": "claude"}' > "$GLIDE_HOME/config.json"
+echo '{"speak": false, "brain": "connected"}' > "$GLIDE_HOME/config.json"
 kill $APP; wait $APP 2>/dev/null
 "$BIN" & APP=$!
 for i in 1 2 3 4 5 6 7 8 9 10; do "$BIN" send '{"cmd":"status"}' | grep -q '"status":"ok"' && break; sleep 0.5; done
-check "with nobody listening, it says Claude is not connected" "$("$BIN" send '{"cmd":"ask","text":"tidy my inbox"}')" 'not connected'
+check "with nothing connected, it says so" "$("$BIN" send '{"cmd":"ask","text":"tidy my inbox"}')" 'neither is connected'
 mcp=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 1.5; "$BIN" send '{"cmd":"ask","text":"tidy my inbox"}' >/dev/null; sleep 2) | "$BIN" mcp)
 check "a plain tool server (Codex, Cursor) leaves the request for Claude" "$mcp$("$BIN" send '{"cmd":"status"}')" '"claude":false'
 mcp=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 1.5; "$BIN" send '{"cmd":"ask","text":"tidy my inbox"}' >/dev/null; sleep 2) | "$BIN" mcp channel)

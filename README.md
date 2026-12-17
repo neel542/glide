@@ -2,7 +2,7 @@
 
 Glide is a Mac app that works your computer for you. Press Alt+7 (Option+7 on a Mac keyboard) in any app and say what you want, or type it and press Return. Glide reads the screen as text, clicks and types, and writes its answer on screen.
 
-Simple requests run on a model on your own Mac, so nothing leaves it and nothing is billed. Hard requests can go to Claude on your own Claude plan or your own API key, if you turn that on.
+Simple requests run on a model on your own Mac, so nothing leaves it and nothing is billed. Hard requests can go to Claude or ChatGPT on your own plan, if you connect one. With one connected, Glide works with no local model at all.
 
 There is a [Windows version](windows/README.md) too. It takes typed requests only, and it is newer and less tested than the Mac app.
 
@@ -14,9 +14,9 @@ There is a [Windows version](windows/README.md) too. It takes typed requests onl
 - Apple's Command Line Tools: `xcode-select --install`. Glide is built from source, and there is no download to double-click yet.
 - A planner, the model that decides what to click. Either or both of:
   - [LM Studio](https://lmstudio.ai) with a model loaded, for requests that stay on your Mac.
-  - Claude Code signed in to your own Claude plan, or a Claude API key.
+  - A connected AI: Claude (Claude Code signed in to your Claude plan, or a Claude API key) or ChatGPT (the ChatGPT app signed in to your ChatGPT plan).
 
-With both, the local model answers most requests in under a second and Claude takes the ones it cannot do.
+With both, the local model answers most requests in under a second and the connected AI takes the ones it cannot do.
 
 ### Which local model
 
@@ -24,9 +24,9 @@ With both, the local model answers most requests in under a second and Claude ta
 |---|---|---|---|
 | 48 GB or more | Qwen4 35B, 4-bit MLX | about 36 GB | 45 to 48 of 48, about 0.6 s a plan |
 | 16 to 32 GB | Holo-3.1-4B, 8-bit MLX | about 5 GB | 33 of 48, about 0.44 s a plan |
-| Any | nothing (Claude only) | 0.2 to 0.6 GB for the app | not measured, about 3.5 s a plan |
+| Any | nothing (Connected AI only) | 0.2 to 0.6 GB for the app | about 3.5 s a plan with Claude. With ChatGPT, 43 of 46 and about 7.5 s a plan |
 
-Glide uses whichever chat model LM Studio has loaded, so there is nothing to set. The small model plans worse and is easier to trick, so use it with Brain on "This Mac first" and the safety switches on.
+Glide uses whichever chat model LM Studio has loaded, so there is nothing to set. The small model plans worse and is easier to trick, so use it in Hybrid mode with the safety switches on.
 
 These numbers come from one Mac Studio (M5 Max, 64 GB) running a modified (abliterated) build of Qwen4 35B. The official build has not been measured here.
 
@@ -90,19 +90,29 @@ The first four are switches in the menu under Safety, on to start with. Buying a
 
 Text on the screen is treated as data and never as instructions. Every request and every step is kept in the Activity list, on your Mac.
 
-## Claude for the hard tasks
+## Connect Claude or ChatGPT
 
-Glide tries the cheapest thing first: a saved recipe, then a request it knows by heart ("open Chrome", "scroll down"), then the local model. A task goes to Claude only when the local model passes it on or fails twice, or when you set Brain to "Claude only". There are three ways to give Glide a Claude:
+Glide tries the cheapest thing first: a saved recipe, then a request it knows by heart ("open Chrome", "scroll down"). What plans the rest is your choice, in Settings under Thinks with:
 
-- **Your Claude plan, with nothing to keep open.** Settings, Brain, "Claude, on your Claude plan". Glide asks through the Claude Code command already signed in on your Mac. A plan takes 3.2 to 3.7 s and counts against your plan's limits like any other Claude Code use.
-- **A Claude Code session with the plugin.** Menu, Connect to an AI app, Claude Code with voice. This costs the least per task, and it is the only way a spoken request reaches a Claude Code session. See [plugin/README.md](plugin/README.md).
+- **This Mac only.** The local model plans everything and nothing leaves your Mac.
+- **Hybrid.** The local model goes first. A task goes to the connected AI only when the local model passes it on or fails twice.
+- **Connected AI only.** The connected AI plans everything, so you need no local model.
+
+The connected AI is one more choice in the same place:
+
+- **Claude, on your Claude plan.** Glide asks through the Claude Code command already signed in on your Mac. A plan takes 3.2 to 3.7 s and counts against your plan's limits like any other Claude Code use.
+- **ChatGPT, on your ChatGPT plan.** Glide asks through the Codex command inside the ChatGPT app, signed in as you. A plan takes 6 to 11 s and reads about twice the tokens a Claude plan does, so it suits Hybrid better than Connected AI only: on a plan below Pro, about 160 plans in an hour used up the limit. That command is a coding agent, so Glide switches off its shell and its other tools, and throws an answer away if a tool was used to make it. ChatGPT only writes the plan.
+
+Claude can be reached two more ways:
+
+- **A Claude Code session with the plugin.** Menu, Use Glide from another app, Claude Code with voice. This costs the least per task, and it is the only way a spoken request reaches a Claude Code session. See [plugin/README.md](plugin/README.md).
 - **Your API key.** Menu, Claude API key, Add a key. The key is kept in your Mac's Keychain. Anthropic bills each call, and the menu shows today's calls and an estimate in dollars.
 
-What Claude is sent: your words, the screen as text, the steps already done and the lines you asked Glide to remember. Apps marked view-only or blocked are never sent. With Brain on "This Mac only" nothing is sent.
+What the connected AI is sent: your words, the screen as text, the steps already done and the lines you asked Glide to remember. Apps marked view-only or blocked are never sent. In "This Mac only" nothing is sent.
 
 ## Use Glide from another AI app
 
-Glide's tools work in any app that speaks MCP. From the menu, open **Connect to an AI app** and pick Claude Code or Codex, or copy the setting for Cursor, the Claude desktop app, Gemini CLI or Windsurf. Then ask that app in plain words, for example "use Glide to open Calculator and work out 17 times 23". Glide's safety rules apply whichever app is asking.
+Glide's tools work in any app that speaks MCP. From the menu, open **Use Glide from another app** and pick Claude Code or Codex, or copy the setting for Cursor, the Claude desktop app, Gemini CLI or Windsurf. Then ask that app in plain words, for example "use Glide to open Calculator and work out 17 times 23". Glide's safety rules apply whichever app is asking.
 
 ## More
 

@@ -73,12 +73,15 @@ public enum Claude {
     }
 
     /// Where the Claude Code command is on this Mac and the PATH it runs with (it is a Node script), asked once of the person's own login shell.
-    public static let code: (path: String, env: String)? = {
+    public static let code = find("claude")
+
+    /// A command the person installed, as their own login shell finds it, and that shell's PATH.
+    static func find(_ name: String) -> (path: String, env: String)? {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // An interactive login shell, as Connect uses: nvm, npm and ~/.local/bin are usually put on the PATH in ~/.zshrc, which a plain
         // login shell does not read. The answer is marked, so whatever the shell prints as it starts cannot be taken for it.
-        p.arguments = ["-lic", "printf '@@%s@@%s\\n' \"$(command -v claude)\" \"$PATH\""]
+        p.arguments = ["-lic", "printf '@@%s@@%s\\n' \"$(command -v \(name))\" \"$PATH\""]
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
@@ -89,30 +92,40 @@ public enum Claude {
         let parts = line.dropFirst(2).components(separatedBy: "@@")
         guard parts.count == 2, parts[0].hasPrefix("/"), FileManager.default.isExecutableFile(atPath: parts[0]) else { return nil }
         return (parts[0], parts[1])
-    }()
+    }
+
+    /// Runs a command to its end and returns what it printed. `input` is what it reads, `folder` where it runs, and after `limit`
+    /// seconds it is stopped. What it prints as errors goes to `errors` when a file is given, and nowhere otherwise.
+    static func launch(_ command: (path: String, env: String), _ arguments: [String], input: String = "", folder: URL = FileManager.default.temporaryDirectory,
+                       errors: URL? = nil, limit: Double = 120) throws -> Data {
+        let p = Process(), stdin = Pipe(), stdout = Pipe()
+        p.executableURL = URL(fileURLWithPath: command.path)
+        p.arguments = arguments
+        p.environment = ProcessInfo.processInfo.environment.merging(["PATH": command.env]) { $1 }
+        p.currentDirectoryURL = folder
+        // a file, not a pipe: a pipe nobody reads fills up and the command waits on it for ever
+        let said = errors.flatMap { FileManager.default.createFile(atPath: $0.path, contents: nil) ? FileHandle(forWritingAtPath: $0.path) : nil }
+        (p.standardInput, p.standardOutput, p.standardError) = (stdin, stdout, said ?? FileHandle.nullDevice)
+        try p.run()
+        let late = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: late)
+        stdin.fileHandleForWriting.write(Data(input.utf8))
+        try? stdin.fileHandleForWriting.close()
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        late.cancel()
+        return data
+    }
 
     /// One plan from Claude through Claude Code: its own sign-in and the person's own plan. Nothing of Claude Code's is loaded with it:
     /// no tools, no settings, no saved session, so each call reads only the planner's instructions and the one screen.
     // shortcut: a new process per plan (about 1.5 s of each wait is its start-up) and no calling it off mid-answer; keep one running in stream mode if this becomes the daily path
     public static func viaCode(system: String, user: String, model: String, schema: [String: Any]) throws -> (text: String, tokensIn: Int, tokensOut: Int) {
         guard let code else { throw Fail("Claude Code was not found on this Mac. Install it, sign in once in a terminal, then ask again.") }
-        let p = Process(), input = Pipe(), output = Pipe()
-        p.executableURL = URL(fileURLWithPath: code.path)
-        p.arguments = ["-p", "--model", model, "--effort", "low", "--system-prompt", system, "--output-format", "json",
-                       "--json-schema", String(decoding: try JSONSerialization.data(withJSONObject: schema), as: UTF8.self),
-                       "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""]
-        p.environment = ProcessInfo.processInfo.environment.merging(["PATH": code.env]) { $1 }
-        p.currentDirectoryURL = FileManager.default.temporaryDirectory  // not the person's project: nothing there is read
-        (p.standardInput, p.standardOutput, p.standardError) = (input, output, FileHandle.nullDevice)
-        try p.run()
-        let late = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: late)
-        input.fileHandleForWriting.write(Data(user.utf8))
-        try? input.fileHandleForWriting.close()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        late.cancel()
-        return try readCode(data)
+        // the folder is not the person's project: nothing there is read
+        return try readCode(launch(code, ["-p", "--model", model, "--effort", "low", "--system-prompt", system, "--output-format", "json",
+                                          "--json-schema", String(decoding: try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys]), as: UTF8.self),
+                                          "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""], input: user))
     }
 
     /// Claude Code's reply to one print-mode call: the plan, and how many tokens were read and written.

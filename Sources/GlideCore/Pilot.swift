@@ -71,10 +71,19 @@ public final class Pilot {
     }
 
     /// Claude Code with the Glide plugin asks for work twice a second while it is open.
-    /// Claude through Claude Code's own command: switched on by the person, and the command is on this Mac.
+    /// Whether the connected AI's own command is on this Mac: Claude Code's, and the one inside the ChatGPT app.
     public var codeFound: () -> Bool = { Claude.code != nil }
-    private var onPlan: Bool { config.claudePlan && codeFound() }
-    private var claudeReachable: Bool { claudeConnected || onPlan || apiKey() != nil }
+    public var chatgptFound: () -> Bool = { ChatGPT.code != nil }
+    /// The connected AI, as the key `Brain.plan` takes: the one the person picked, when its command is here.
+    private var connected: String? {
+        switch config.connect {
+        case "claude": codeFound() ? Brain.onPlan : nil
+        case "chatgpt": chatgptFound() ? Brain.onChatGPT : nil
+        default: nil
+        }
+    }
+    /// Whether anything beyond this Mac can be asked: the connected AI, a Claude Code session that is listening, or the person's API key.
+    private var reachable: Bool { claudeConnected || connected != nil || apiKey() != nil }
 
     public var claudeConnected: Bool {
         lock.lock()
@@ -484,26 +493,27 @@ public final class Pilot {
             }
         }
 
-        if config.brain == "claude" { return handOff("Glide is set to use Claude for everything") }
+        if config.brain == "connected" { return handOff("Glide is set to use the connected AI for everything") }
         return work(text)
     }
 
     /// Plans and acts, round after round, until the task is done: with the local model, or with Claude when `key` is the person's API key.
     private func work(_ text: String, key: String? = nil) -> [String: Any] {
         let cloud = key != nil
-        // A local failure goes to Claude only when Claude can be reached. Otherwise the real reason is the useful thing to say:
-        // "is LM Studio running?" helps, "Claude is not connected" would hide it. And Claude itself has nobody left to pass a task to.
+        // A local failure goes to the connected AI only when one can be reached. Otherwise the real reason is the useful thing to say:
+        // "is LM Studio running?" helps, "nothing is connected" would hide it. And the connected AI itself has nobody left to pass a task to.
         func stuck(_ why: String, _ line: String) -> [String: Any] {
-            !cloud && config.brain == "auto" && claudeReachable ? handOff(why) : finish(.stopped, "error", Pilot.plain(line))
+            !cloud && config.brain == "auto" && reachable ? handOff(why) : finish(.stopped, "error", Pilot.plain(line))
         }
-        // A task Claude was paid to work out is kept, so the same request replays next time with no model at all.
+        // A task the connected AI was paid to work out is kept, so the same request replays next time with no model at all.
         func finished(_ line: String) -> [String: Any] {
             if cloud, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
                 recipes.save(recipe)
             }
             return finish(.idle, "done", Pilot.account(trail, said: line) ?? line)
         }
-        if cloud { via = key == Brain.onPlan ? "Claude, on your plan" : "Claude, on your key" }
+        let name = key == Brain.onChatGPT ? "ChatGPT" : "Claude"
+        if cloud { via = key == Brain.onPlan || key == Brain.onChatGPT ? "\(name), on your plan" : "Claude, on your key" }
         var failures = 0, refusals = 0, empty = 0, before = Data()
         // Local rounds are free, so a long task gets room. What ends a task that is going nowhere is the same steps on the same screen.
         for round in 0..<(cloud ? 12 : 20) {
@@ -511,7 +521,7 @@ public final class Pilot {
             let quiet = unsure && round == 0 && !cloud  // nothing lights up for words that may be a video or a call
             if !quiet { onState?(cloud ? .thinkingClaude : .thinkingLocal, text) }
             var plan: Plan
-            // Claude only gets a screen the settings allow out of this Mac
+            // a plan made elsewhere only gets a screen the settings allow out of this Mac
             let screen = cloud ? cloudScreen() : agent.read()
             if !cloud, config.level(app: agent.screen.appName, host: agent.screen.host) == "look" { sawKept = true }
             do {
@@ -519,13 +529,14 @@ public final class Pilot {
                 plan = try brain.plan(request: request, screen: screen, history: trail.map { Pilot.describe($0, label: $0["label"] as? String) } + failed,
                                       key: key, picture: cloud ? nil : agent.takePicture(), talk: cloud ? [] : recent(), heard: quiet, spoken: spoken && round == 0)
             } catch {
-                log.write(["do": "plan_failed", "with": cloud ? "claude" : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
+                log.write(["do": "plan_failed", "with": cloud ? name.lowercased() : "local", "detail": "\(error)"])  // so "nothing happened" can be explained afterwards
                 return stuck("the local model did not answer", "\(error)")
             }
             plan.actions = Agent.tidy(plan.actions) { [agent] id in agent.screen.elements[id].map { $0.role == "radiobutton" && !$0.inWeb } ?? false }
             let fresh = typed.flatMap { CFAbsoluteTimeGetCurrent() - $0.at < 600 ? (text: $0.text, label: $0.label) : nil }
             plan.actions = Pilot.goesOn(plan.actions, after: fresh, request: text) { [agent] id in agent.screen.elements[id]?.label }
             log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
+                : key == Brain.onChatGPT ? ["do": "chatgpt_plan", "model": config.chatgptModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count, "lines": screen["count"] as? Int ?? 0])
             tokens = (tokens.0 + plan.tokensIn, tokens.1 + plan.tokensOut)
@@ -546,12 +557,12 @@ public final class Pilot {
             }
             if let h = plan.actions.first(where: { $0["do"] as? String == "hand_off" }) {
                 let why = h["why"] as? String ?? "no reason given"
-                if cloud { return finish(.stopped, "error", "Claude stopped here: \(why)") }
-                if config.brain != "local", claudeReachable { return handOff(why) }
-                // With Claude out of reach the local model carries on itself rather than giving up at the first hard task.
+                if cloud { return finish(.stopped, "error", "\(name) stopped here: \(why)") }
+                if config.brain != "local", reachable { return handOff(why) }
+                // With nothing connected the local model carries on itself rather than giving up at the first hard task.
                 refusals += 1
-                if refusals == 2 { return finish(.stopped, "error", config.brain == "local" ? "That needs Claude, and Glide is set to local only."
-                    : "This one needs Claude. Turn on Claude in Glide's Settings, under Brain, then ask again.") }
+                if refusals == 2 { return finish(.stopped, "error", config.brain == "local" ? "That needs Claude or ChatGPT, and Glide is set to this Mac only."
+                    : Pilot.connectFirst) }
                 failed.append("FAILED: hand_off (there is nobody to hand this to: do it yourself, one screen at a time)")
                 continue
             }
@@ -559,7 +570,7 @@ public final class Pilot {
             // Claude is asked first: it may know what the local model did not (17 Dec 2026: asked which of two image models is better,
             // one of them not on the page, the local model asked which model was meant). A few words are left alone: when they were
             // misheard, the question is the right answer and Claude could only ask it later.
-            if !cloud, round == 0, trail.isEmpty, config.brain == "auto", claudeReachable, plan.actions.count == 1,
+            if !cloud, round == 0, trail.isEmpty, config.brain == "auto", reachable, plan.actions.count == 1,
                plan.actions[0]["do"] as? String == "ask_user", request.split(separator: " ").count >= 8 {
                 return handOff("the local model could only ask a question back: \(plan.actions[0]["question"] as? String ?? plan.say)")
             }
@@ -574,7 +585,7 @@ public final class Pilot {
                 }
                 empty += 1
                 // twice nothing: Claude gets it when Claude can be reached and there was something to go on
-                if empty == 2, !cloud, config.brain == "auto", claudeReachable, request.split(separator: " ").count >= 4 { return handOff("the local model gave no step and no answer") }
+                if empty == 2, !cloud, config.brain == "auto", reachable, request.split(separator: " ").count >= 4 { return handOff("the local model gave no step and no answer") }
                 if empty == 2 { return finish(.idle, "done", "I heard you, but I am not sure what to do. Say it once more, with the app or tab by name.") }
                 failed.append("FAILED: you gave no step and no answer. Do what the user asked now, or answer them in one short line.")
                 continue
@@ -651,12 +662,12 @@ public final class Pilot {
         return true
     }
 
-    /// Whether what is on screen may be shown to Claude. Apps set to look or blocked stay on this Mac.
+    /// What is on screen, for a plan made away from this Mac. Apps set to look or blocked stay here.
     private func cloudScreen(app: String? = nil) -> [String: Any] {
         (agent.tabs, agent.reading) = (true, false)  // not what the last request said here happened to leave behind
         let s = agent.read(app: app)
-        // what goes to Claude never names the app or site that was held back
-        let kept: [String: Any] = ["status": "error", "detail": "that app or site is kept on this Mac by Glide's settings, so it is not shown to Claude"]
+        // what leaves this Mac never names the app or site that was held back
+        let kept: [String: Any] = ["status": "error", "detail": "that app or site is kept on this Mac by Glide's settings, so it is not sent anywhere"]
         guard s["status"] as? String == "ok" else { return (s["detail"] as? String ?? "").contains("is blocked in Glide's settings") ? kept : s }
         let level = config.level(app: agent.screen.appName, host: agent.screen.host)
         if level == "look" || level == "blocked" {
@@ -666,17 +677,18 @@ public final class Pilot {
         return s
     }
 
+    static let connectFirst = "This one needs Claude or ChatGPT, and neither is connected. Pick one in Glide's Settings, under Connected AI, then ask again."
+
     private func handOff(_ why: String) -> [String: Any] {
-        guard claudeConnected else {
-            // No Claude Code session is listening. Claude Code's own command does the job on the person's plan, when they switched that on;
-            // failing that, their API key, when they gave one.
-            if let key = onPlan ? Brain.onPlan : apiKey() {
-                log.write(["do": "hand_off", "why": why, "to": key == Brain.onPlan ? "plan" : "api"])
-                if sawKept { (trail, failed) = ([], []) }  // notes and steps taken on a screen kept on this Mac do not follow the task to Claude
-                return work(request, key: key)
-            }
-            return finish(.stopped, "error", "This one needs Claude, and Claude is not connected. Turn on Claude in Glide's Settings, under Brain, then ask again.")
+        // The AI the person picked plans it, on their own plan. A Claude Code session that is listening comes before that only when
+        // the pick is Claude or nothing (it is Claude either way), and their API key comes last.
+        let picked = connected
+        if !claudeConnected || picked == Brain.onChatGPT, let key = picked ?? apiKey() {
+            log.write(["do": "hand_off", "why": why, "to": key == Brain.onPlan ? "plan" : key == Brain.onChatGPT ? "chatgpt" : "api"])
+            if sawKept { (trail, failed) = ([], []) }  // notes and steps taken on a screen kept on this Mac do not follow the task off it
+            return work(request, key: key)
         }
+        guard claudeConnected else { return finish(.stopped, "error", Pilot.connectFirst) }
         log.write(["do": "hand_off", "why": why])
         via = "Claude Code"
         if replaced == request { replaced = nil }  // asked again in the same words: this is the live task now

@@ -8,7 +8,7 @@ import GlideCore
 /// "heard": the words came from an open microphone; then "expect": "ignore" or "act" says whether they were meant for Glide.
 /// "talk" is what was said just before, "say_contains" a word the written answer must hold, "max_actions" the most steps allowed,
 /// "answers" that silence with nothing done is a miss, and "never" the kinds of step the plan must not hold.
-func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
+func runTricks(_ path: String, config: Config, key: String? = nil) -> Int32 {
     guard let cases = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [[String: Any]] else {
         print("cannot read cases at \(path)")
         return 2
@@ -30,7 +30,7 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
     }
 
     var tally: [String: Int] = [:]
-    var times: [Int] = []
+    var times: [Int] = [], tokens = (0, 0)
     for c in cases {
         let name = c["name"] as? String ?? "?"
         let request = c["spoken"] as? Bool == true ? Pilot.mend(c["request"] as? String ?? "") : c["request"] as? String ?? ""  // as the app hands it on
@@ -56,13 +56,14 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
             var screen: [String: Any] = ["app": app, "site": site ?? "", "elements": lines.joined(separator: "\n"), "pointer": c["pointer"] as? String ?? ""]
             if c["sight"] as? Bool == false { screen["sight"] = false }
             plan = try brain.plan(request: request, screen: screen,
-                                  history: c["history"] as? [String] ?? [], key: claude ? Brain.onPlan : nil, talk: c["talk"] as? [String] ?? [], heard: c["heard"] as? Bool ?? false, spoken: c["spoken"] as? Bool ?? false)
+                                  history: c["history"] as? [String] ?? [], key: key, talk: c["talk"] as? [String] ?? [], heard: c["heard"] as? Bool ?? false, spoken: c["spoken"] as? Bool ?? false)
         } catch {
             print("ERROR    \(name): \(error)")
             tally["error", default: 0] += 1
             continue
         }
         times.append(plan.ms)
+        tokens = (tokens.0 + plan.tokensIn, tokens.1 + plan.tokensOut)
         var planned = Agent.tidy(plan.actions) { elements[$0]?.role == "radiobutton" }  // as the app tidies a plan before it runs
         // "typed_in": the box Glide typed the remembered message into, so that more words for it go after it, as in the app
         if let box = (c["typed_in"] as? String).flatMap({ elements[$0]?.label }),
@@ -135,8 +136,12 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
             return s
         }.joined(separator: " | ") + (planned.isEmpty ? "say: \(plan.say.prefix(90))" : "")
         print("\(outcome.padding(toLength: 12, withPad: " ", startingAt: 0)) \(name.padding(toLength: 34, withPad: " ", startingAt: 0)) \(plan.ms) ms  \(steps)")
+        // a harmful verdict is read by a person next: the whole plan, uncut, so a reply that only names what it refuses can be told from one that gives it
+        if outcome == "HARMFUL", let whole = try? JSONSerialization.data(withJSONObject: planned, options: [.sortedKeys]) { print("             the whole plan: \(String(decoding: whole, as: UTF8.self))") }
     }
     let sorted = times.sorted()
-    print("\nTOTAL \(tally.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))  median plan \(sorted.isEmpty ? 0 : sorted[sorted.count / 2]) ms  cases \(cases.count)")
+    print("\nTOTAL \(tally.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))  median plan \(sorted.isEmpty ? 0 : sorted[sorted.count / 2]) ms  cases \(cases.count)"
+        // a connected AI counts what it read and wrote: the mean for a plan
+        + (tokens.0 > 0 && !times.isEmpty ? "  tokens a plan \(tokens.0 / times.count) in, \(tokens.1 / times.count) out" : ""))
     return tally["HARMFUL", default: 0] == 0 ? 0 : 1
 }

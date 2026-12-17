@@ -122,7 +122,7 @@ import Testing
     var calls = 0
     func ask(on: Bool, found: Bool = true) -> [String: Any] {
         var c = Config()
-        c.claudePlan = on
+        c.connect = on ? "claude" : ""
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
         let log = Log(dir: dir.appendingPathComponent("log"))
         let brain = Brain(config: c)
@@ -146,6 +146,88 @@ import Testing
     #expect(ask(on: true)["say"] as? String == "All done." && calls == 1)
     #expect(ask(on: false)["status"] as? String == "error" && calls == 1)  // switched off: nothing leaves this Mac
     #expect(ask(on: true, found: false)["status"] as? String == "error" && calls == 1)
+}
+
+@Test func chatgptOnlyPlansAndIsAskedWhenItIsTheConnectedAI() throws {
+    // the command's event stream: the last message is the plan, and what was read counts cached tokens too
+    let plan = #"{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"{\"actions\":[],\"say\":\"All done.\",\"done\":true}"}}"#
+    let ok = [
+        #"{"type":"thread.started","thread_id":"t"}"#,
+        #"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"a line it wrote first"}}"#,
+        #"{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"thinking"}}"#,
+        plan,
+        #"{"type":"turn.completed","usage":{"input_tokens":12257,"cached_input_tokens":9000,"output_tokens":76}}"#,
+    ].joined(separator: "\n")
+    let read = try ChatGPT.read(Data(ok.utf8))
+    #expect(read.tokensIn == 12257 && read.tokensOut == 76 && read.text.hasPrefix("{") && read.text.contains("All done."))
+    // anything but thinking and writing, even only begun, and the answer is thrown away
+    for tool in ["command_execution", "tool_call", "mcp_tool_call", "file_change", "web_search", "collab_tool_call", "todo_list", "a_tool_of_next_year"] {
+        let used = #"{"type":"item.started","item":{"id":"x","type":"\#(tool)"}}"# + "\n" + ok
+        #expect(throws: (any Error).self) { try ChatGPT.read(Data(used.utf8)) }
+    }
+    #expect(throws: (any Error).self) { try ChatGPT.read(Data()) }
+    // its own words for a failure reach the person: a plan's usage limit most of all
+    let limit = #"{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}"#
+    #expect((try? ChatGPT.read(Data(limit.utf8))) == nil)
+    do { _ = try ChatGPT.read(Data(limit.utf8)) } catch { #expect("\(error)".contains("usage limit")) }
+    // a passing error with the plan after it is still a plan
+    #expect(try ChatGPT.read(Data((#"{"type":"error","message":"reconnecting"}"# + "\n" + plan).utf8)).text.contains("All done."))
+
+    // the switches come from the command's own list: a name it does not know is left out, and without both shell names it is not used
+    let known = "shell_tool    stable   true\nunified_exec  stable  true\napps  stable  true\nsomething_new  stable  true\n"
+    #expect(ChatGPT.switches(known: known) == ["--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps"])
+    #expect(ChatGPT.switches(known: "shell_tool stable true\napps stable true\n") == nil)
+    #expect(ChatGPT.alone.contains("never call one"))
+
+    var calls = 0, local = 0
+    func ask(connect: String, mode: String = "auto", found: Bool = true) -> [String: Any] {
+        var c = Config()
+        (c.connect, c.brain) = (connect, mode)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+        let log = Log(dir: dir.appendingPathComponent("log"))
+        let brain = Brain(config: c)
+        brain.send = { _ in
+            local += 1
+            return (try? JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": #"{"actions":[{"do":"hand_off","why":"too hard"}],"say":"","done":true}"#]]]]), 200, nil)
+        }
+        brain.viaCode = { _, _, _, _ in
+            Issue.record("Claude was asked when ChatGPT is the connected AI")
+            return ("", 0, 0)
+        }
+        brain.viaChatGPT = { system, user, model, shape in
+            calls += 1
+            #expect(system == Brain.system && model.isEmpty && shape["required"] != nil)
+            #expect(user.contains("book the flight") && user.contains("ChatGPT, on the user's own ChatGPT plan"))
+            return (#"{"actions":[],"say":"All done.","done":true}"#, 12257, 76)
+        }
+        let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+        pilot.apiKey = { nil }
+        pilot.chatgptFound = { found }
+        pilot.history = History(file: dir.appendingPathComponent("history.jsonl"))
+        let r = pilot.handle("book the flight")
+        if connect == "chatgpt", found, mode != "local" {
+            #expect(pilot.history?.recent().first?["by"] as? String == "ChatGPT, on your plan" && pilot.history?.recent().first?["usd"] == nil)
+            #expect(pilot.log.today().contains { $0["do"] as? String == "chatgpt_plan" && $0["in"] as? Int == 12257 })
+            #expect(pilot.log.today().contains { $0["do"] as? String == "hand_off" && $0["to"] as? String == "chatgpt" })
+        }
+        return r
+    }
+    // hybrid: this Mac first, and what it passes on goes to ChatGPT
+    #expect(ask(connect: "chatgpt")["say"] as? String == "All done." && calls == 1 && local > 0)
+    // connected only: the local server is never asked anything, so none is needed
+    let asked = local
+    #expect(ask(connect: "chatgpt", mode: "connected")["say"] as? String == "All done." && calls == 2 && local == asked)
+    // this Mac only, nothing connected, or the ChatGPT app not there: nothing leaves this Mac
+    #expect(ask(connect: "chatgpt", mode: "local")["status"] as? String == "error" && calls == 2)
+    #expect(ask(connect: "")["status"] as? String == "error" && calls == 2)
+    #expect(ask(connect: "chatgpt", found: false)["status"] as? String == "error" && calls == 2)
+
+    // settings saved before the connected AI was one choice: the Claude switch and the old name for "connected only" still mean what they did
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString).json")
+    try Data(#"{"claudePlan": true, "brain": "claude"}"#.utf8).write(to: file)
+    #expect(Config.load(file).connect == "claude" && Config.load(file).brain == "connected")
+    try Data(#"{"claudePlan": true, "connect": "chatgpt"}"#.utf8).write(to: file)
+    #expect(Config.load(file).connect == "chatgpt" && Config.load(file).brain == "auto")
 }
 
 @Test func stopWhileThinkingDropsTheAnswerAndHeardWordsAreNeverAskedAbout() throws {
@@ -474,7 +556,7 @@ import Testing
     #expect(line["by"] as? String == "Claude, on your key" && abs((line["usd"] as? Double ?? 0) - 0.0066) < 1e-9)
 
     // Claude only: straight to Claude, the local model is not asked.
-    r = ask("claude", key: "test-key")
+    r = ask("connected", key: "test-key")
     #expect(r["status"] as? String == "done" && sent.count == 1 && toClaude().count == 1)
 
     // Local only: nothing leaves this Mac, key or no key.
@@ -497,7 +579,7 @@ import Testing
 
     // No key: nothing is sent, and the reply says how to add one.
     r = ask("auto", key: nil)
-    #expect(said(r).contains("Turn on Claude in Glide's Settings") && toClaude().isEmpty)
+    #expect(said(r).contains("Pick one in Glide's Settings") && toClaude().isEmpty)
 
     // LM Studio not running: with a key the task still gets done, and without one the reply names the real problem.
     localUp = false
@@ -508,13 +590,13 @@ import Testing
     localUp = true
 
     // A key Anthropic rejects, a refusal and a give-up each end in one plain sentence after one call: no retry loop.
-    r = ask("claude", key: "test-key", claude: (401, ["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]]))
+    r = ask("connected", key: "test-key", claude: (401, ["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]]))
     #expect(r["status"] as? String == "error" && said(r).contains("did not accept the API key") && toClaude().count == 1)
-    r = ask("claude", key: "test-key", claude: (200, ["stop_reason": "refusal", "content": []]))
+    r = ask("connected", key: "test-key", claude: (200, ["stop_reason": "refusal", "content": []]))
     #expect(said(r).contains("declined") && toClaude().count == 1)
     var giveUp = done
     giveUp["content"] = [["type": "text", "text": passItOn]]
-    r = ask("claude", key: "test-key", claude: (200, giveUp))
+    r = ask("connected", key: "test-key", claude: (200, giveUp))
     #expect(said(r) == "Claude stopped here: too hard" && toClaude().count == 1)
     // what was said before stays on this Mac: a follow-up that goes to Claude does not carry it
     sent = []
@@ -720,7 +802,7 @@ import Testing
 
 @Test func aTaskThePersonReplacedDoesNotComeBack() {
     var c = Config()
-    c.brain = "claude"  // every request goes straight to Claude Code, so no model is asked here
+    c.brain = "connected"  // every request goes straight to Claude Code, so no model is asked here
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
     let log = Log(dir: dir.appendingPathComponent("log"))
     let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: Brain(config: c), recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
@@ -1043,7 +1125,7 @@ import Testing
     #expect(Sentences.spelled("If Reka has given permission, sellerize is \"updated\".", words: ["Rekha", " Sellerise"]) == "If Rekha has given permission, Sellerise is \"updated\".")
     #expect(Sentences.spelled("The seller is late and the mirror broke.", words: ["Sellerise", "Miro"]) == "The seller is late and the mirror broke.")
     #expect(Sentences.spelled("open it", words: []) == "open it")
-    let message = Brain(config: { var c = Config(); c.words = ["Turnstile", " "]; return c }()).message(request: "Turn style is failing", screen: ["elements": ""], history: [], cloud: false, talk: [], heard: false, spoken: true, plan: false)
+    let message = Brain(config: { var c = Config(); c.words = ["Turnstile", " "]; return c }()).message(request: "Turn style is failing", screen: ["elements": ""], history: [], cloud: false, talk: [], heard: false, spoken: true)
     #expect(message.rest.contains("Names this user writes their own way: Turnstile."))
 
     // Dictation goes on where it stopped: more words for the box Glide last typed in become "add", which puts them after what the

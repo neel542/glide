@@ -177,15 +177,18 @@ public final class Brain {
     /// `heard`: the words came from an open microphone and may not be for Glide (rule 18). Only then can the plan be "ignore".
     /// The `key` that means Claude through Claude Code on this Mac, on the person's own plan, with no key at all.
     public static let onPlan = "claude-code"
+    /// The `key` that means ChatGPT, through the Codex command inside the ChatGPT app, on the person's own ChatGPT plan.
+    public static let onChatGPT = "chatgpt"
     /// What the person asked Glide to remember, a line each. It goes with every plan, Claude's too: a task needs it wherever it is planned.
     public var remembered: [String] = []
     var viaCode = Claude.viaCode  // canned in tests
+    var viaChatGPT = ChatGPT.plan
 
     public func plan(request: String, screen: [String: Any], history: [String] = [], key: String? = nil, picture: Data? = nil, talk: [String] = [],
                      heard: Bool = false, spoken: Bool = false) throws -> Plan {
         let t0 = CFAbsoluteTimeGetCurrent()
-        let model = planner()
-        let parts = message(request: request, screen: screen, history: history, cloud: key != nil, talk: talk, heard: heard, spoken: spoken, plan: key == Brain.onPlan)
+        let model = key == nil ? planner() : ""  // a plan made elsewhere never asks the local server anything
+        let parts = message(request: request, screen: screen, history: history, cloud: key != nil, talk: talk, heard: heard, spoken: spoken, on: key)
         let user = parts.screen + parts.rest
         func ask() throws -> String {
             let seen: Any = picture.map { [["type": "image_url", "image_url": ["url": "data:image/png;base64," + $0.base64EncodedString()]], ["type": "text", "text": user]] } ?? user
@@ -202,6 +205,9 @@ public final class Brain {
         var text = "", tokens = (0, 0)
         if key == Brain.onPlan {
             let reply = try viaCode(Brain.system, user, config.planModel, Brain.planShape())
+            (text, tokens) = (reply.text, (reply.tokensIn, reply.tokensOut))
+        } else if key == Brain.onChatGPT {
+            let reply = try viaChatGPT(Brain.system, user, config.chatgptModel, Brain.planShape())
             (text, tokens) = (reply.text, (reply.tokensIn, reply.tokensOut))
         } else if let key {
             let r = send(try Claude.request(key: key, model: config.claudeModel, system: Brain.system, user: user))
@@ -227,14 +233,23 @@ public final class Brain {
                     ms: Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), tokensIn: tokens.0, tokensOut: tokens.1)
     }
 
+    /// What the planner is told it runs on, so "which model are you?" gets a true answer.
+    private func runsOn(_ key: String?, cloud: Bool) -> String {
+        switch key {
+        case Brain.onPlan: "Claude \(config.planModel.capitalized), on the user's own Claude plan"
+        case Brain.onChatGPT: "ChatGPT\(config.chatgptModel.isEmpty ? "" : " (\(config.chatgptModel))"), on the user's own ChatGPT plan"
+        default: cloud ? "\(config.claudeModel), on the user's own API key" : "\(planner()), on this Mac"
+        }
+    }
+
     static let local = system + "\n\nApps installed on this Mac: \(apps)"
 
     /// The planner's message about one screen and one request, in two parts. `screen` is the same for every request made on that screen
     /// and comes first, so the local model keeps it loaded from one request to the next and reads only what is new.
     // Measured on this Mac with a 6,900-token screen: 0.5 s for the next request on it, against 3.7 s when the talk so far came before the screen.
-    func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, spoken: Bool = false, plan: Bool = false) -> (screen: String, rest: String) {
+    func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, spoken: Bool = false, on key: String? = nil) -> (screen: String, rest: String) {
         let app = screen["app"] as? String ?? ""
-        var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(planner()), on this Mac").\n\n"
+        var s = "About you: your name is \(config.wakeName) and you run on \(runsOn(key, cloud: cloud)).\n\n"
         if !remembered.isEmpty { s += "The user asked you to remember:\n" + remembered.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
         if let tips = config.notes[app], !tips.isEmpty { s += "Tips for \(app): \(tips)\n\n" }  // a tip set to "" in the settings file is switched off
         // a tip can also belong to a site, whichever browser shows it
