@@ -41,7 +41,7 @@ Glide finds the loaded model by itself. Ollama works too: set the server address
 
 **Claude, on your own API key (paid per use, better at hard tasks).**
 
-1. Sign in at console.anthropic.com, add some credit, and make an API key under **API keys**. It starts with `sk-ant-`.
+1. Sign in at platform.claude.com, add some credit, and make an API key under **API keys**. It starts with `sk-ant-`.
 2. In Glide's settings, click **Set Claude API key** and paste it.
 
 The key is kept in Windows Credential Manager, the same place Windows keeps its own passwords. It is never written into Glide's settings file or its activity log.

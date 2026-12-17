@@ -92,6 +92,11 @@ class Safety(unittest.TestCase):
             self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", label, False)), "confirm", label)
         self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", "Save", False)), "allow")
 
+    def test_space_on_a_focused_send_button_is_the_click(self):
+        c = Config()
+        self.assertEqual(guard.judge({"do": "key", "keys": "space"}, ("button", "Send", False), "button", "Chrome", "mail.google.com", c)[0], "confirm")
+        self.assertEqual(guard.judge({"do": "key", "keys": "space"}, ("button", "Next", False), "button", "Chrome", "mail.google.com", c)[0], "allow")
+
     def test_buying_is_refused_even_with_every_switch_off(self):
         off = Config(askBeforeCommit=False, askBeforeSecrets=False, blockPasswordFields=False, appLimits=False)
         for label in ("Buy Now", "Pay 499", "Place your order", "Purchase", "Complete payment"):

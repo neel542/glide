@@ -116,6 +116,9 @@ def judge(a: dict, element, focused_role, app, host, config: Config, request: st
         r = "searchfield" if searching else "textarea" if config.return_sends(app or "", host) else focused_role
         v = key(a.get("keys", ""), r, app or "") if config.askBeforeCommit else ALLOW
         k = keys.parse(a.get("keys", ""))
+        # Return or Space on a button that has the focus presses it: judged as the click it is ("tab" to Send, then Space)
+        if config.askBeforeCommit and v == ALLOW and key_presses and role in ("button", "link", "menuitem"):
+            v = click(role, label)
         if config.askBeforeCommit and app and runs_code(app) and k and k[0] == keys.RETURN:
             v = ("confirm", f"In {app} this runs what was typed.")
     elif kind == "open_url":
