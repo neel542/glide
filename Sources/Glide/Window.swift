@@ -36,8 +36,7 @@ struct MainView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Circle().strokeBorder(tint, lineWidth: 3).frame(width: 36, height: 36).shadow(color: tint, radius: 8)
-                    .overlay(Circle().fill(tint).frame(width: 8, height: 8))
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40).shadow(color: tint, radius: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.headline).font(.system(size: 15, weight: .medium))
                     if !app.last.isEmpty { Text(app.last).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(3) }
@@ -123,7 +122,7 @@ struct MainView: View {
             }
             Spacer(minLength: 16)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(e.by).font(.system(size: 12, weight: .medium)).foregroundStyle(e.by.hasPrefix("Claude") ? MainView.violet : Color(red: 0.25, green: 0.86, blue: 1.00))
+                Text(e.by).font(.system(size: 12, weight: .medium)).foregroundStyle(["Claude", "ChatGPT"].contains(where: e.by.hasPrefix) ? MainView.violet : Color(red: 0.25, green: 0.86, blue: 1.00))
                 Text(e.took).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                 if !end.word.isEmpty { Text(end.word).font(.system(size: 12, weight: .medium)).foregroundStyle(end.colour) }
                 Text(e.time).font(.system(size: 11)).foregroundStyle(.tertiary)

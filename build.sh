@@ -10,7 +10,7 @@ rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Glide "$APP/Contents/MacOS/Glide"
 cp Info.plist "$APP/Contents/Info.plist"
-cp AppIcon.icns "$APP/Contents/Resources/"
+cp assets/AppIcon.icns assets/MenuIcon.png assets/MenuIcon@2x.png "$APP/Contents/Resources/"
 # resource bundles of the packages Glide uses, if they have any
 for b in .build/release/*.bundle; do [ -e "$b" ] && cp -R "$b" "$APP/Contents/Resources/"; done
 # Signed with the "Glide Dev" certificate when the keychain has one, so macOS keeps the Accessibility switch across rebuilds.

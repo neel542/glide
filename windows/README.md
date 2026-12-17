@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/lockup.png" alt="Glide" width="260"></p>
+
 # Glide for Windows
 
 Glide works your PC for you. Press **Alt+7**, type what you want ("open Notepad and write a shopping list", "go to github.com"), press Enter, and Glide reads the window in front of you and does it: it clicks, types and presses keys. A coloured glow round the screen shows it is working, and a short line at the top says what it did.

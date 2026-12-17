@@ -155,11 +155,11 @@ Not tested yet:
 - A session with a real voice through the new live path: words showing as they are said, and an early start on a first sentence, were only checked with speech Glide made itself. Alt+7 itself has worked on the real keyboard (one session, two spoken requests, 16 Dec).
 - The wake name with a real voice after the last change to how it matches names, and saying "stop" by name during a task.
 - The Claude API key path against Anthropic's real API. No real key was used, so the first real call is yours.
-- Claude on your plan from inside the running app. The planner cases above went through the real Claude Code command, the app reports that it can find the command, and the hand-off has a unit test, but no live request was sent that way: it would have sent whatever was on the screen at the time.
+- Claude on your plan from inside the running app, by my tests. Two of your own requests went that way on 16 December. The planner cases above went through the real Claude Code command and the hand-off has a unit test, but no test sent a live request, because it would have sent whatever was on the screen at the time.
 - The stop and mute buttons under a real mouse click and with a real microphone (both were pressed over the socket), and a click of Glide's own that lands where the button sits.
 - Escape twice to stop: Glide cannot be made to press Escape into your front app from a test, so only the code was read.
 - The yes button under a real click, and its wording on a real Send. The live run answered it with Escape.
-- "Remember that" and "this" under your pointer, in the running app. They pass their unit tests and planner cases only. A burst of clicks into a real web page: the counted bursts were into a plain Mac window.
+- "Remember that" and "this" under your pointer, in the running app. They pass their unit tests and planner cases only.
 - Telling your voice from a video's with real sound. Glide judges the words only, so a video that says a plain command ("scroll down") can still be obeyed.
 - The second look at links, on real pages: one planted link in the suite was refused; how often it refuses a link you did want is not measured.
 - Glide's tools inside a live Codex, Cursor or Gemini session, and spoken or typed requests arriving in a Claude Code session.

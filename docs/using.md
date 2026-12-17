@@ -13,7 +13,7 @@ Everything Glide can do, how it decides, how to give it Claude, the safety rules
 - **You can say how it is written**, while an answer is showing: "write that in red", "make it way bigger", "get rid of that". These change Glide's own writing at once, with no model asked. Settings, Overlay, Size sets how large everything is drawn (Large to start with).
 - **One button sits at the right end of the pill.** While a task of Glide's own runs it is a stop button: one click ends the task, and an answer still on its way is dropped. While Glide is listening and resting it is a microphone: click it to mute. Muted, it turns red, the microphone is closed, nothing heard is acted on and the session stays; click again to listen. It is the only part of the overlay that takes a click. Pressing Escape twice quickly stops a task from any app.
 - **What you say in a session is taken as said to it.** Only when something else may be talking (another app is using the microphone, such as a call or a dictation tool, or sound is playing through speakers) does the planner decide whether each thing heard was for Glide. What it leaves alone shows one line, "Heard, but not taken as said to me", so you know why nothing happened. Say the name ("Jarvis, ...") and it is always for Glide. Settings, Ignore talk that is not for (its name), turns the deciding off.
-- **Two speech models hear you.** A quick one writes the live words and finds the pauses. A stronger one writes each finished thing you said, as clean text with no "um" and no false starts. With Best hearing on (Settings, Voice, or the menu; on by default on a Mac with 32 GB or more) that is Cohere Transcribe 2.0 at full size: 4.1 GB, fetched once, and about half as many words wrong from a headset microphone. It needs 0.8 s a reading, so it starts a quarter second into your pause and is usually done before the pause is. With Best hearing off it is the Nano (about 590 MB, 0.2 s). A faint recording is brought up to a normal level first. If both do not hear about the same amount, the quick one's words are used, so a sentence is never made up over noise. A name it still gets wrong is matched to the apps on your Mac ("Chargib T" is read as ChatGPT).
+- **Two speech models hear you.** A quick one writes the live words and finds the pauses. A stronger one writes each finished thing you said, as clean text with no "um" and no false starts. With Best hearing on (Settings, Voice; on by default on a Mac with 32 GB or more) that is Cohere Transcribe 2.0 at full size: 4.1 GB, fetched once, and about half as many words wrong from a headset microphone. It needs 0.8 s a reading, so it starts a quarter second into your pause and is usually done before the pause is. With Best hearing off it is the Nano (about 590 MB, 0.2 s). A faint recording is brought up to a normal level first. If both do not hear about the same amount, the quick one's words are used, so a sentence is never made up over noise. A name it still gets wrong is matched to the apps on your Mac ("Chargib T" is read as ChatGPT).
 - **Names it should know.** No speech model can know how you spell a colleague or a product. List them in Settings, Voice, Names it should know ("Asha, Turnstile"). A heard word that is four letters in five the same as a listed name is written as that name, and the planner is given the list for names heard as two words. Keep the list short: an ordinary word that close to a listed name is changed too.
 - **Answer its question by voice.** When Glide asks before a risky step, say "yes" or "send it", or "no" or "don't". "No, go back instead" is taken as the no and as your next request. A request that is only the order ("Send it.") is the yes already, so it is not asked back.
 - **"Mute yourself"** closes the microphone, as the button does. Muted, the pill says how to come back: click the red microphone, press the shortcut (muted, it unmutes and the session goes on), or choose Unmute the microphone in the menu.
@@ -29,7 +29,7 @@ Everything Glide can do, how it decides, how to give it Claude, the safety rules
 - **A new request replaces the one in hand. "Stop" ends it,** and so does the stop button. Touching the mouse or keyboard stops it too.
 - **Follow-ups work**: "open Chrome", then "close it". Glide keeps the last four exchanges for ten minutes, on this Mac only.
 - **Activity** (in the window) lists every request: what you asked, what Glide said, each step, how long it took, where it ran and what Claude cost. Clear empties it.
-- **Thinks with**: This Mac only (nothing leaves it), Hybrid (this Mac first, then the connected AI), or Connected AI only (no local model needed). The connected AI is Claude or ChatGPT, each on your own plan (see below). Claude can also be reached through a Claude Code session with the plugin, or your API key.
+- **Thinks with**: This Mac only (nothing leaves it), This Mac, then the connected AI, or Connected AI only (no local model needed). The connected AI is Claude or ChatGPT, each on your own plan (see below). Claude can also be reached through a Claude Code session with the plugin, or your API key.
 - **Teach a task**: do it once by hand while Glide watches, say its name, and it becomes a recipe. A recipe replays without asking a model, so it is instant and free.
 
 What it can do in one request: open apps and sites, go to a tab that is already open, open two to six pages as tiles, click, type, paste a table, press shortcuts, scroll, make a window full screen, minimise or close it, hide the other apps, carry facts from one screen to the next, answer a question from the screen or from what the model knows, draw an arrow to something ("show me where the limit is"), and save a screenshot. With Screen Recording on it can also look at a picture of the screen when the app gives it no text (games, drawings, photos).
@@ -42,7 +42,7 @@ It tries the cheapest thing first:
 2. A plain request ("open Chrome", "go to github.com", "google air fryers", "full screen", "scroll down", "take a screenshot"). These are done without a model too.
 3. The local planner, given the screen as a list of buttons and fields. It gets up to twenty rounds of plan, act and look again. The same steps on an unchanged screen end the task.
 4. A picture of the screen, for the local model only, when the list has nothing to go on (needs Screen Recording).
-5. The connected AI, when the local planner passes the task on, fails twice, or can only answer a request of eight words or more with a question back (Hybrid), or always (Connected AI only). A question to you is the last resort: the connected AI is asked first, because it may know what the local model did not. The AI you picked gets the task. If you picked Claude or nothing and a Claude Code session is listening, that session gets it, since your plan already covers it. Your API key comes last, if you gave one. With nothing connected, the local model is told so and carries on itself.
+5. The connected AI, when the local planner passes the task on, fails twice, or can only answer a request of eight words or more with a question back (This Mac, then the connected AI), or always (Connected AI only). A question to you is the last resort: the connected AI is asked first, because it may know what the local model did not. The AI you picked gets the task. If you picked Claude or nothing and a Claude Code session is listening, that session gets it, since your plan already covers it. Your API key comes last, if you gave one. With nothing connected, the local model is told so and carries on itself.
 
 ## Connect it to an AI app
 
@@ -100,18 +100,18 @@ For hard tasks without a Claude Code session open. In the menu: **Claude API key
 - **Where the key lives:** in your Mac's Keychain. Never in the settings file, the log or anything Glide sends except the request to Anthropic itself.
 - **When it is used:** only when a task needs Claude and no Claude Code session is listening. Never in Local only.
 - **What is sent:** your words, the screen as text and the steps already done. Apps marked view-only or blocked are not sent.
-- **What it costs:** Anthropic bills your API account for each call. The menu shows today's calls, tokens and an estimate in dollars. Each call stands alone (instructions, the screen now, steps done so far), so Claude never re-reads a growing conversation. A task takes at most 8 calls.
+- **What it costs:** Anthropic bills your API account for each call. The Activity list shows what each request cost, and today's total. Each call stands alone (instructions, the screen now, steps done so far), so Claude never re-reads a growing conversation. A task takes at most 8 calls.
 - **Which model:** Claude Opus 5.5 unless you pick Claude Sonnet 5.5 in the same menu, at half the price. `claudeModel` in the settings file takes any other model id.
 - **If a safety check at Anthropic declines a request,** Anthropic re-runs it on its own stand-in model inside the same call (its "fallbacks" option, which Glide turns on).
 - **Change or remove it** from the same menu. Save with an empty box changes nothing.
 
-Unlike the plugin, this path does not save a recipe after a hard task yet, so the same hard task is paid for each time. If you build Glide yourself without a signing certificate, macOS asks once per rebuild whether Glide may read the key.
+A task worked out this way is saved as a recipe, so the same request next time costs nothing. If you build Glide yourself without a signing certificate, macOS asks once per rebuild whether Glide may read the key.
 
 ## Claude on your own plan, with no key
 
 Settings, Thinks with, Connected AI, Claude. Glide then asks Claude through the Claude Code command already signed in on this Mac, so it runs on your Claude subscription and needs no API key and no terminal window left open.
 
-- **When it is used:** as the API key is: only when a task needs Claude (Hybrid), or for every plan (Connected AI only). Requests that need no thinking ("open Chrome") and saved recipes stay instant either way.
+- **When it is used:** as the API key is: only when a task needs Claude (This Mac, then the connected AI), or for every plan (Connected AI only). Requests that need no thinking ("open Chrome") and saved recipes stay instant either way.
 - **What is sent:** your words, the screen as text and the steps already done. Apps marked view-only or blocked are not sent. Nothing of Claude Code's own is loaded with a call: no tools, no settings, no saved session.
 - **How fast:** measured on this Mac, 3.2 to 3.7 s for one plan with Claude Sonnet 5.5, against 0.5 to 0.7 s with Qwen4 here. About 1.5 s of each call is Claude Code starting up.
 - **Which model:** Sonnet. `planModel` in the settings file takes `haiku` or `opus`. Haiku was not faster here (3.7 to 3.9 s) and missed 2 of 17 overheard-speech cases.
@@ -120,7 +120,7 @@ Settings, Thinks with, Connected AI, Claude. Glide then asks Claude through the 
 
 ## Safety
 
-These are enforced in code, whatever a model asks for. Each is a switch in the menu under Safety, on by default:
+These are enforced in code, whatever a model asks for. Each is a switch in Settings and in the menu under Safety. All of them start on except the one about links:
 
 - Ask before sending, deleting, paying or posting. The question is one box with one button that says what it lets happen ("Yes, send it", "Yes, delete it"), and No. Return does nothing in it, so a key meant for the app in front cannot answer; Escape, No, or a minute without an answer mean no. A question about typing shows what will be typed, up to 400 characters. Return or Space on a Send button that has the keyboard counts as clicking it. The same question comes before Return in an app that runs what is typed (a terminal), even with App limits off.
 - Ask before typing codes or passwords into messages.
@@ -145,7 +145,10 @@ Settings live in the window. The rest is in `config.json`, in `~/Library/Applica
 
 | Key | What it does |
 |---|---|
-| `brain` | `auto`, `local` or `claude` |
+| `brain` | `auto` (This Mac, then the connected AI), `local` (this Mac only) or `connected` (Connected AI only) |
+| `connect` | the connected AI: `claude`, `chatgpt`, or empty for none |
+| `planModel` | the model on your Claude plan: `sonnet`, `haiku` or `opus` |
+| `chatgptModel` | the model on your ChatGPT plan. Empty means the one the ChatGPT app uses |
 | `plannerModel` | the LM Studio name of the planner. Empty means the chat model LM Studio has loaded |
 | `grounderModel` | the LM Studio name of the sight model |
 | `words` | names to spell your way when they are heard |
@@ -162,7 +165,7 @@ Quit and reopen Glide after editing it.
 
 Settings, Thinks with, Connected AI, ChatGPT. Glide then asks ChatGPT through the Codex command that ships inside the ChatGPT app, signed in as you. Glide holds no key and no token for it.
 
-- **When it is used:** as Claude is: only when a task needs it (Hybrid), or for every plan (Connected AI only).
+- **When it is used:** as Claude is: only when a task needs it (This Mac, then the connected AI), or for every plan (Connected AI only).
 - **What is sent:** your words, the screen as text, the steps already done and the lines you asked Glide to remember. Apps marked view-only or blocked are not sent.
 - **How it is fenced:** the Codex command is a coding agent, and a screen is full of text somebody else wrote. So Glide does three things before it shows that command a screen:
   1. It switches off the command's shell and everything else that acts (apps, plug-ins, browser, computer use), and loads none of your Codex settings, so no tool server of yours comes along.
@@ -173,19 +176,13 @@ Settings, Thinks with, Connected AI, ChatGPT. Glide then asks ChatGPT through th
 - **How fast:** 6.1 to 11 s for one plan, measured on this Mac over 94 plans. The middle one took 7.4 to 8.0 s. Most of that is the command starting up. Two faster models were tried on three screens (`gpt-6.2-sol`, `gpt-6.1-terra`) and neither was quicker.
 - **How many tokens:** about 14,400 read and 50 to 70 written for one plan, about twice what a Claude plan reads. About 8,000 of those are the command's own, which Glide cannot remove.
 - **Which model:** the one the ChatGPT app would use. `chatgptModel` in the settings file takes another name.
-- **What it costs:** no bill per call. It counts against your ChatGPT plan's limits, and Glide cannot see how much of a limit is left. When it is reached, ChatGPT says so and when to try again, and Glide shows you its words. On a plan below Pro, about 160 plans in a little over an hour reached it, with a wait of about 40 minutes. So use ChatGPT in Hybrid, where it is asked only for the hard tasks. Connected AI only would spend a small plan in an afternoon.
+- **What it costs:** no bill per call. It counts against your ChatGPT plan's limits, and Glide cannot see how much of a limit is left. When it is reached, ChatGPT says so and when to try again, and Glide shows you its words. On a plan below Pro, about 160 plans in a little over an hour reached it, with a wait of about 40 minutes. So use ChatGPT with This Mac, then the connected AI, where it is asked only for the hard tasks. Connected AI only would spend a small plan in an afternoon.
 - **For other people:** each person needs the ChatGPT app installed and signed in to their own plan.
 - **Not removed:** if you keep a Codex instruction file (`~/.codex/AGENTS.md`) or Codex skills, the command still loads them with every call. Glide tells the model they do not apply here.
 
 ## Memory and disk
 
-Measured on a Mac Studio (M5 Max, 64 GB) on 16 December 2026.
-
-| Setup | Planner | Memory | Disk | Everyday tasks planned right | Suits |
-|---|---|---|---|---|---|
-| Full | Qwen4 35B, 4-bit | about 37.5 GB (36.1 planner, 1.0 sight model, up to 0.6 app with speech) | planner file plus about 2.3 GB | 45 of 48, median 0.6 s a plan | 48 GB and 64 GB Macs |
-| Light | Holo-3.1-4B, 8-bit | about 6.5 GB (5.2 planner, 1.0 sight model, app) | about 6.5 GB | 33 of 48, median 0.44 s a plan | 16 GB Macs. It plans worse and is easier to steer, so use it in Hybrid mode with the safety switches on |
-| Connected AI only | none on the Mac | 0.15 to 0.6 GB | about 1.3 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude or ChatGPT plan |
+The [README](../README.md#pick-a-setup-for-your-macs-memory) has what to load on a 16, 32 or 64 GB Mac, and how much memory and disk each setup takes.
 
 Glide uses the chat model LM Studio has loaded unless you pick another under Thinks with, in the menu or in Settings. The mode and the connected AI are picked there too, or ask: "which model are you using?", "change the model to Claude", "use the local model", "switch to hybrid". Asking for Claude or ChatGPT sends all the thinking there until you ask for something else.
 

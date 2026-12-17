@@ -24,8 +24,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     var pressure: DispatchSourceMemoryPressure?
     var voiceReady = false
     /// The shortcut's session: every thing said is a request until the shortcut is pressed again. The menu bar icon shows it.
+    /// The bird from Glide's logo, drawn by macOS in the menu bar's own colour.
+    static let bird: NSImage? = {
+        let image = NSImage(named: "MenuIcon") ?? NSImage(systemSymbolName: "circle.circle", accessibilityDescription: nil)
+        image?.isTemplate = true
+        image?.size = NSSize(width: 18, height: 18)
+        image?.accessibilityDescription = "Glide"
+        return image
+    }()
     var hearing = false {
-        didSet { item.button?.image = NSImage(systemSymbolName: hearing ? "waveform.circle.fill" : "circle.circle", accessibilityDescription: hearing ? "Glide is listening" : "Glide") }
+        didSet { item.button?.image = hearing ? NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "Glide is listening") : App.bird }
     }
     var turn = 0  // goes up when "stop" or a typed request arrives, so what was said and still waits its turn is dropped
     var spoken = 0  // goes up with each thing said in a session, so only a silent session ends itself
@@ -245,7 +253,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             log.write(["do": "socket", "status": "error", "detail": error.localizedDescription])
         }
 
-        item.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "Glide")
+        item.button?.image = App.bird
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
