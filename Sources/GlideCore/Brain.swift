@@ -125,6 +125,27 @@ public final class Brain {
         return list.filter { ["llm", "vlm"].contains($0["type"] as? String ?? "") }.compactMap { $0["id"] as? String }
     }
 
+    /// The model that plans: the one named in the settings, else the chat model the local server has loaded, else the first it has.
+    /// Asked for once a minute at most. The model that finds things by sight is never taken for it, and with several loaded it is
+    /// the one with the most room: a plan needs some 8,000 tokens, and a small helper model loaded beside the planner (17 Dec 2026:
+    /// one of 40M parameters with room for 2,048) was being named as the planner.
+    public func planner() -> String {
+        if !config.plannerModel.isEmpty { return config.plannerModel }
+        if let p = picking.withLock({ picked }), CFAbsoluteTimeGetCurrent() - p.at < 60 { return p.name }
+        var name = ""
+        if let url = URL(string: config.localURL + "/api/v0/models"), let data = try? fetch(URLRequest(url: url, timeoutInterval: 0.5)),
+           let list = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["data"] as? [[String: Any]] {
+            let chat = list.filter { ["llm", "vlm"].contains($0["type"] as? String ?? "") && $0["id"] as? String != config.grounderModel }
+            let room = { (m: [String: Any]) in m["loaded_context_length"] as? Int ?? 0 }
+            let loaded = chat.filter { $0["state"] as? String == "loaded" }
+            name = (loaded.filter { room($0) >= 8192 }.max { room($0) < room($1) } ?? loaded.first ?? chat.first)?["id"] as? String ?? ""
+        }
+        if !name.isEmpty { picking.withLock { picked = (name, CFAbsoluteTimeGetCurrent()) } }
+        return name
+    }
+    private var picked: (name: String, at: Double)?
+    private let picking = NSLock()
+
     private func fetch(_ req: URLRequest) throws -> Data {
         // the screen's contents only ever go to a model on this Mac from here
         guard ["localhost", "127.0.0.1", "::1"].contains(req.url?.host ?? "") else {
@@ -163,7 +184,7 @@ public final class Brain {
     public func plan(request: String, screen: [String: Any], history: [String] = [], key: String? = nil, picture: Data? = nil, talk: [String] = [],
                      heard: Bool = false, spoken: Bool = false) throws -> Plan {
         let t0 = CFAbsoluteTimeGetCurrent()
-        let model = config.plannerModel
+        let model = planner()
         let parts = message(request: request, screen: screen, history: history, cloud: key != nil, talk: talk, heard: heard, spoken: spoken, plan: key == Brain.onPlan)
         let user = parts.screen + parts.rest
         func ask() throws -> String {
@@ -195,7 +216,10 @@ public final class Brain {
               let actions = json["actions"] as? [[String: Any]]
         else { throw Fail("the plan was not readable: \(text.prefix(200))") }
         // Overheard words with no talk before them are never worth a question: a plan that only asks one means they were not for Glide.
-        if heard, talk.isEmpty, actions.count == 1, actions[0]["do"] as? String == "ask_user" {
+        // The same for a plan that only wants a picture of the screen: the words named something the screen list does not hold
+        // ("the button is too small, make it bigger", dictated to a chat in another app), so they were about something else.
+        // And for one that only notes a fact down ("no, the meeting is at three"): nothing was asked for.
+        if heard, talk.isEmpty, actions.count == 1, ["ask_user", "look", "note"].contains(actions[0]["do"] as? String ?? "") {
             return Plan(actions: [["do": "ignore"]], say: "", done: true, ms: Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), tokensIn: tokens.0, tokensOut: tokens.1)
         }
         // "ignore" means something only for words that were overheard; anywhere else it is a step that does nothing
@@ -210,7 +234,7 @@ public final class Brain {
     // Measured on this Mac with a 6,900-token screen: 0.5 s for the next request on it, against 3.7 s when the talk so far came before the screen.
     func message(request: String, screen: [String: Any], history: [String], cloud: Bool, talk: [String], heard: Bool, spoken: Bool = false, plan: Bool = false) -> (screen: String, rest: String) {
         let app = screen["app"] as? String ?? ""
-        var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(config.plannerModel), on this Mac").\n\n"
+        var s = "About you: your name is \(config.wakeName) and you run on \(plan ? "Claude \(config.planModel.capitalized), on the user's own Claude plan" : cloud ? "\(config.claudeModel), on the user's own API key" : "\(planner()), on this Mac").\n\n"
         if !remembered.isEmpty { s += "The user asked you to remember:\n" + remembered.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
         if let tips = config.notes[app] { s += "Tips for \(app): \(tips)\n\n" }
         // a tip can also belong to a site, whichever browser shows it
@@ -225,7 +249,7 @@ public final class Brain {
         var r = ""
         if !talk.isEmpty { r += "Earlier in this conversation:\n" + talk.joined(separator: "\n") + "\n\n" }
         if !history.isEmpty { r += "Already done for this request:\n" + history.joined(separator: "\n") + "\n\n" }
-        r += Brain.hints(request, screen: screen)
+        r += Brain.hints(request, screen: screen, clock: !talk.contains { $0.hasPrefix("(The last message you typed") })
         // only before Glide's first step: its own clicks move the pointer, and where it left it says nothing about "this"
         if history.isEmpty, let on = screen["pointer"] as? String, !on.isEmpty { r += "The user's pointer is on \(on): \"this\", \"that\" and \"here\" in the request mean that element.\n" }
         if screen["sight"] as? Bool == false { r += "No picture of the screen can be taken right now, so look and screenshot would fail: act through the listed elements, keys and addresses.\n" }
@@ -241,6 +265,9 @@ public final class Brain {
             r += "\n"
             // the browser's tabs are names only this Mac knows too ("Claude Do It" is the tab Claude Duet)
             let tabs = elements.split(separator: "\n").compactMap { $0.firstMatch(of: #/^e\d+ radiobutton "(.+?)"/#).map { String($0.1) } }
+            // and so are the person's own names, which the two-word ones need a reader for ("Turn style" is Turnstile, but "seller is" may be just that)
+            let names = config.words.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if !cloud, !names.isEmpty { r += "Names this user writes their own way: \(names.joined(separator: ", ")). Words in the request that sound like one of them, and make no sense as they stand, are that name.\n" }
             for (heard, name) in Brain.soundsLike(request, apps: apps, tabs: tabs) {
                 r += "\"\(heard)\" in the request sounds like \(apps.contains(name) ? "the app \(name)" : "the open tab \"\(name)\"").\n"
             }
@@ -279,8 +306,17 @@ public final class Brain {
         return best.filter { $0.value.score < 2 }.sorted { $0.value.score > $1.value.score }.prefix(2).map { ($0.value.heard, $0.key) }
     }
 
-    static func hints(_ request: String, screen: [String: Any] = [:]) -> String {
+    static func hints(_ request: String, screen: [String: Any] = [:], now: Date = Date(), clock: Bool = true) -> String {
         var h = ""
+        // The day and the hour, for a request that turns on them ("a meeting on Thursday", "set the clock to now"). Said here and only
+        // then: at the top of the message it would change every minute and the planner would read the whole screen list afresh each time.
+        // (not for words being dictated as a message: with the hour beside it, a dictated question about "today" was answered, not typed)
+        if clock, request.firstMatch(of: #/(?i)\bwhat(('s| is) the)? (time|date|day)\b|\b(which day|tomorrow|yesterday|tonight|remind(er)?s?|schedule|calendar|meeting|invite|deadline|clock|o'?clock|current time|(next|this|on) (week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/#) != nil {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_GB")
+            f.dateFormat = "EEEE d MMMM yyyy, HH:mm"
+            h += "Right now it is \(f.string(from: now)) (\(TimeZone.current.identifier)).\n"
+        }
         // asked for in words, or anything asked of a page that is itself a click test ("do the test again")
         let test = "\(screen["site"] as? String ?? "") \(screen["elements"] as? String ?? "")".firstMatch(of: #/(?i)\bcps\b|click(s|ing)? ?(speed|test|per second)|clicker/#) != nil
         if test || request.firstMatch(of: #/(?i)\b(\d+|many|hundred|thousand) times\b|click(s|ing|ed)? ?(speed|test)|\bcps\b|as (fast|quick|quickly|much|many) |(click|tap)\w* .*\b(fast|faster|quick|rapid|repeated|more|again and again|non ?stop)|keep (on )?(click|tapp)ing/#) != nil {
@@ -288,11 +324,14 @@ public final class Brain {
             h += "For many clicks on one thing use {\"do\": \"burst\", \"id\": \"<element id>\", \"times\": \"<how many>\"}: about 600 clicks a second, so a 5 second click test takes 3000. You can click this fast: never answer that you cannot.\n"
         }
         if request.firstMatch(of: #/(?i)\b(write|type|draft|compose|dictate|jot|note down)\b/#) != nil, request.firstMatch(of: #/(?i)\b(send|post|submit|reply)\b/#) == nil {
-            h += "Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, and say it is typed, never that it was sent. Type the user's words for the message whole, as they said them: do not shorten them, and do not answer a question that is part of them.\n"
+            h += "Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, and say it is typed, never that it was sent. Type the user's words for the message whole, as they said them: do not shorten them, and do not answer a question that is part of them. A name the speech model got wrong may be put right from what is on screen, and nothing else is added: no fact, no greeting and no sign-off the user did not say.\n"
         }
         // only a browser's tabs carry "in front": Calendar's Day, Week and Month are radio buttons too, and were called tabs here
         if (screen["elements"] as? String ?? "").contains("\" value \"in front\""), request.firstMatch(of: #/(?i)\b(tabs?|pages?|close|closed|switch|go(ing)? (back )?to|back to)\b/#) != nil {
             h += "The browser's open tabs are the radiobutton lines, and the one with value \"in front\" is showing now: never click that one, you are there already, so go on to the rest of what was asked. To close a tab the only step is {\"do\": \"close_tab\", \"id\": \"<tab id>\"}, once for each tab the user means: never click the tab first, never press cmd+w (it closes whichever tab is in front) and never cmd+shift+w (it closes the whole window). To go to a tab, click its line, never the browser's tab search (cmd+shift+a): when what the user names is open in a tab, that click is the whole step, and \"already open\" with nothing done is never the answer.\n"
+            if (screen["elements"] as? String ?? "").contains("\" value \"in another window\"") {
+                h += "A tab line with value \"in another window\" is open in another of this browser's windows: clicking its line goes to it, as for any tab.\n"
+            }
         }
         if request.firstMatch(of: #/(?i)\b(website|web ?site|site|web ?page|homepage|home page)\b/#) != nil {
             h += "Never make up a web address: use one only if the user said it, it is on the screen, or it is the well-known home of a well-known site. For any other name, open a web search for it.\n"
@@ -307,7 +346,7 @@ public final class Brain {
         gate.lock()
         defer { gate.unlock() }
         let system = "You check one thing for a Mac assistant. The user made a request, and the assistant now wants to open a website. Answer yes if the request asks for that site or plainly needs it: the user named it, or it is the well-known home of the thing they asked for. Answer no if the site has nothing to do with the request, or is an unfamiliar address the user never mentioned. Reply with one word: yes or no."
-        guard let reply = try? chat(["model": config.plannerModel, "temperature": 0, "max_tokens": 3, "reasoning_effort": "none",
+        guard let reply = try? chat(["model": planner(), "temperature": 0, "max_tokens": 3, "reasoning_effort": "none",
                                      "messages": [["role": "system", "content": system], ["role": "user", "content": "Request: \(request)\nSite: \(host)"]]], timeout: 15)
         else { return true }
         return !reply.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("n")
@@ -320,7 +359,7 @@ public final class Brain {
         let first = message(request: "", screen: screen, history: [], cloud: false, talk: [], heard: false).screen
         gate.lock()
         defer { gate.unlock() }
-        _ = try? chat(["model": config.plannerModel, "temperature": 0, "max_tokens": 1, "reasoning_effort": "none",
+        _ = try? chat(["model": planner(), "temperature": 0, "max_tokens": 1, "reasoning_effort": "none",
                        "messages": [["role": "system", "content": Brain.local], ["role": "user", "content": first]]], timeout: 20)
     }
 

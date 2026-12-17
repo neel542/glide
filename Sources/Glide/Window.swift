@@ -143,6 +143,11 @@ struct MainView: View {
                     }
                     Toggle("Speak replies", isOn: app.bind(\.speak))
                     Toggle("Best hearing (a 4 GB model, fetched once)", isOn: Binding(get: { app.config.bestHearing }, set: { app.setBestHearing($0) }))
+                    // kept as typed, commas and all, so a comma can be typed: each name is trimmed where it is used
+                    TextField("Names it should know", text: Binding(get: { app.config.words.joined(separator: ",") }, set: {
+                        app.config.words = $0.components(separatedBy: ",")
+                        app.save()
+                    }), prompt: Text("Asha, Turnstile"))
                     Toggle("Ignore talk that is not for \(app.config.wakeName)", isOn: app.bind(\.skipOthers))
                 }
                 Section("Overlay") {
@@ -160,7 +165,7 @@ struct MainView: View {
                         LabeledContent("Local model") { Text("LM Studio is not running").foregroundStyle(.red) }
                     } else {
                         Picker("Local model", selection: app.bind(\.plannerModel)) {
-                            ForEach(Array(Set(app.status.models + [app.config.plannerModel])).sorted(), id: \.self) { Text($0).tag($0) }
+                            ForEach(Array(Set(app.status.models + [app.config.plannerModel, ""])).sorted(), id: \.self) { Text($0.isEmpty ? "The one that is loaded" : $0).tag($0) }
                         }
                     }
                     Toggle("Claude, on your Claude plan", isOn: app.bind(\.claudePlan))

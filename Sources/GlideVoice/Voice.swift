@@ -112,9 +112,9 @@ public final class Voice {
         guard let asr else { throw VoiceError.notPrepared }
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
         let result = try await asr.transcribe(samples, decoderState: &state)
-        // shortcut: one 35 s window of the stronger model; a longer thing said stays with the quick one. Use transcribeLong if that matters.
-        if wanted, let sharp = lock.withLock({ self.sharp }), samples.count <= 35 * 16_000,
-           let r = try? await sharp.pipeline.transcribe(audio: samples, models: sharp.models, language: .english, transcriptMode: clean ? .clean : .verbatim),
+        // (up to 35 s is one window, the same as transcribe; a longer thing said is read in windows that overlap and are joined)
+        if wanted, let sharp = lock.withLock({ self.sharp }),
+           let r = try? await sharp.pipeline.transcribeLong(audio: samples, models: sharp.models, language: .english, transcriptMode: clean ? .clean : .verbatim),
            let timings = r.tokenTimings, unchecked || Sentences.agree(quick: result.text, sharp: r.text) {
             return (r.text, buildWordTimings(from: timings).map { ($0.word, $0.startTime, $0.endTime) })
         }
@@ -180,12 +180,6 @@ public final class Voice {
         engine.stop()
     }
 
-    public func transcribe(file: URL) async throws -> String {
-        guard let asr else { throw VoiceError.notPrepared }
-        var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        return try await asr.transcribe(file, decoderState: &state).text
-    }
-
     // MARK: Text to speech
 
     /// 24 kHz mono 16-bit wav in the temp folder. shortcut: files are never deleted, the OS clears tmp; delete after playback if it ever matters.
@@ -198,7 +192,7 @@ public final class Voice {
     }
 
     /// shortcut: synthesizes the whole text before playing (measured 50 to 120 ms per sentence in release, about 300 ms in debug); use synthesizeStreaming if replies get long.
-    public func speak(_ text: String) async throws {
+    @MainActor public func speak(_ text: String) async throws {
         stopSpeaking()
         let generation = speakGeneration
         let url = try await synthesize(text)
@@ -209,7 +203,7 @@ public final class Voice {
         lock.withLock { speakingUntil = CFAbsoluteTimeGetCurrent() + player.duration + 0.4 }
     }
 
-    public func stopSpeaking() {
+    @MainActor public func stopSpeaking() {
         speakGeneration += 1
         lock.withLock { speakingUntil = 0 }
         player?.stop()

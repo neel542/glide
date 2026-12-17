@@ -76,14 +76,19 @@ public enum Claude {
     public static let code: (path: String, env: String)? = {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "command -v claude && echo $PATH"]
+        // An interactive login shell, as Connect uses: nvm, npm and ~/.local/bin are usually put on the PATH in ~/.zshrc, which a plain
+        // login shell does not read. The answer is marked, so whatever the shell prints as it starts cannot be taken for it.
+        p.arguments = ["-lic", "printf '@@%s@@%s\\n' \"$(command -v claude)\" \"$PATH\""]
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
-        let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         p.waitUntilExit()
-        guard lines.count >= 2, lines[0].hasPrefix("/"), FileManager.default.isExecutableFile(atPath: lines[0]) else { return nil }
-        return (lines[0], lines[1])
+        guard let line = text.split(separator: "\n").last(where: { $0.hasPrefix("@@") }) else { return nil }
+        let parts = line.dropFirst(2).components(separatedBy: "@@")
+        guard parts.count == 2, parts[0].hasPrefix("/"), FileManager.default.isExecutableFile(atPath: parts[0]) else { return nil }
+        return (parts[0], parts[1])
     }()
 
     /// One plan from Claude through Claude Code: its own sign-in and the person's own plan. Nothing of Claude Code's is loaded with it:

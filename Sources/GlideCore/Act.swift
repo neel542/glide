@@ -251,7 +251,7 @@ public final class Agent {
             if a["do"] as? String == "burst", v != .allow { return .deny("\"\(label)\" sends, deletes or pays, so it is not clicked many times over. Ask for it once.") }
         case "window", "close_tab":
             v = .allow  // moving a window changes nothing inside it; an app set to view-only is still left alone, by the check below
-        case "type", "paste":
+        case "type", "add", "paste":
             let text = a["text"] as? String ?? "", role = element?.role ?? ""
             v = Guard.type(text: text, role: role, secure: config.blockPasswordFields && (element?.secure ?? false))
             if case .confirm = v, !config.askBeforeSecrets { v = .allow }
@@ -266,6 +266,11 @@ public final class Agent {
             let searching = focusedRole == "searchfield" || element?.label.contains(#/(?i)\bsearch\b/#) == true
             let role = searching ? "searchfield" : config.returnSends(app: app ?? "", host: host) ? "textarea" : focusedRole
             v = config.askBeforeCommit ? Guard.key(chord: a["keys"] as? String ?? "", focusedRole: role) : .allow
+            // Return or Space on a button that has the focus presses it: judged as the click it is ("tab" to Send, then Space)
+            if config.askBeforeCommit, v == .allow, let el = element, ["button", "link", "menuitem"].contains(el.role),
+               let k = Keys.parse(a["keys"] as? String ?? ""), [36, 76, 49].contains(k.code) {
+                v = Guard.click(role: el.role, label: el.label)
+            }
             // shortcut: Mail's cmd+shift+d is the one send key known that is not Return; add an app's own here when another turns up
             if config.askBeforeCommit, app == "Mail", let k = Keys.parse(a["keys"] as? String ?? ""), k.code == Keys.parse("d")?.code,
                k.flags.contains([.maskCommand, .maskShift]) {
@@ -624,28 +629,41 @@ public final class Agent {
               !["look", "blocked"].contains(config.level(app: front.localizedName ?? "", host: nil)),
               let found = Agent.openTab(named: name.lowercased(), in: front) else { return nil }
         AXUIElementPerformAction(found.window, kAXRaiseAction as CFString)
-        AXUIElementPerformAction(found.tab, kAXPressAction as CFString)
+        // (a press that opens something can report a timeout although it landed)
+        guard [.success, .cannotComplete].contains(AXUIElementPerformAction(found.tab, kAXPressAction as CFString)) else { return nil }
         moved = true
         return found.title
     }
 
     static func openTab(named site: String, in app: NSRunningApplication) -> (tab: AXUIElement, window: AXUIElement, title: String)? {
         for window in windows(of: app.processIdentifier) {
-            var queue = [(window, 0)], looked = 0
-            while !queue.isEmpty, looked < 600 {
-                let (e, depth) = queue.removeFirst()
-                looked += 1
-                let role = axCopy(e, kAXRoleAttribute) as? String ?? ""
-                if role == "AXWebArea" { continue }  // the page itself is not searched, only the browser's own frame
-                if role == kAXRadioButtonRole || role == "AXTab" {
-                    let title = axCopy(e, kAXTitleAttribute) as? String ?? axCopy(e, kAXDescriptionAttribute) as? String ?? ""
-                    if tab(title, names: site) { return (e, window, title) }
-                } else if depth < 7 {
-                    queue += ((axCopy(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { ($0, depth + 1) }
-                }
-            }
+            if let found = tabs(in: window).first(where: { tab($0.title, names: site) }) { return (found.tab, window, found.title) }
         }
         return nil
+    }
+
+    /// Text as the question before a step shows it: enough of it that what is being agreed to can be read (a code at the end of a
+    /// long reply, the second line of a paste), and how many lines it has.
+    static func shown(_ text: String) -> String {
+        let lines = text.split(whereSeparator: \.isNewline).count
+        return (text.count > 400 ? text.prefix(400) + "…" : text) + (lines > 1 ? " (\(lines) lines)" : "")
+    }
+
+    /// The tabs of one browser window, read from the browser's own frame.
+    static func tabs(in window: AXUIElement) -> [(tab: AXUIElement, title: String)] {
+        var found: [(tab: AXUIElement, title: String)] = [], queue = [(window, 0)], looked = 0
+        while !queue.isEmpty, looked < 600 {
+            let (e, depth) = queue.removeFirst()
+            looked += 1
+            let role = axCopy(e, kAXRoleAttribute) as? String ?? ""
+            if role == "AXWebArea" { continue }  // the page itself is not searched, only the browser's own frame
+            if role == kAXRadioButtonRole || role == "AXTab" {
+                found.append((e, axCopy(e, kAXTitleAttribute) as? String ?? axCopy(e, kAXDescriptionAttribute) as? String ?? ""))
+            } else if depth < 7 {
+                queue += ((axCopy(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { ($0, depth + 1) }
+            }
+        }
+        return found
     }
 
     /// The installed app a spoken name means: "Chrome" is Google Chrome, "the calculator app" is Calculator.
@@ -736,6 +754,13 @@ public final class Agent {
             }
             let el = try element(a)
             _ = try gate(a, "Click \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
+            if let window = el.window {  // a tab in another of the browser's windows: that window comes forward with the tab showing
+                let w = Watch(screen.pid)
+                AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                AXUIElementPerformAction(el.ax, kAXPressAction as CFString)
+                moved = true
+                return w.settle().merging(["label": el.label, "role": "tab", "tier": "ax"]) { $1 }
+            }
             let frame = axFrame(el.ax)
             // "click Start, then click it many times": the first click made the page swap its start button for the click area, so the
             // thing itself is gone, but the place is the same. Each click of the burst is still judged by what is under it.
@@ -838,16 +863,20 @@ public final class Agent {
             try checkPoint(p, intended: el.label)
             return r.merging(clickAt(p, pid: screen.pid)) { $1 }
 
-        case "type":
+        case "type", "add":
             try needTrust()
             guard let text = a["text"] as? String else { throw Fail("type needs \"text\"") }
             let el = try element(a)
-            let verdict = try gate(a, "Type \"\(text.prefix(60))\" into \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
+            let verdict = try gate(a, "Type \"\(Agent.shown(text))\" into \"\(el.label)\"", element: (el.role, el.label, el.secure), app: screen.appName, host: screen.host)
             onTarget?(axFrame(el.ax), el.label, "type")
             let w = Watch(screen.pid)
             AXUIElementSetAttributeValue(el.ax, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            // "add" goes after what the box holds, with a space between: the next thing dictated must not wipe the one before
+            // (17 Dec 2026: three parts of one message, each typed over the last)
+            let held = kind == "add" ? (axCopy(el.ax, kAXValueAttribute) as? String ?? "") : ""
+            let lead = held.isEmpty || held.last?.isWhitespace == true ? "" : " "
             // web pages only notice real keystrokes; native fields take the value directly, which is faster
-            if el.inWeb || AXUIElementSetAttributeValue(el.ax, kAXValueAttribute as CFString, text as CFString) != .success {
+            if el.inWeb || AXUIElementSetAttributeValue(el.ax, kAXValueAttribute as CFString, (held + lead + text) as CFString) != .success {
                 // browsers move the cursor a moment after being asked; if it never arrives, click into the field
                 if !until(0.5, { hasCursor(el) }) {
                     guard let spot = axFrame(el.ax) else { throw Fail("could not put the cursor in \"\(el.label)\"") }
@@ -857,12 +886,17 @@ public final class Agent {
                     _ = clickAt(p, pid: screen.pid)
                     guard until(0.5, { hasCursor(el) || movedToABox(from: was) }) else { throw Fail("could not put the cursor in \"\(el.label)\"") }
                 }
-                if let all = Keys.parse("cmd+a") { chord(all.code, all.flags, pid: screen.pid) }  // select all, so typing replaces like the direct path does
+                // "type" selects all, so typing replaces like the direct path does; "add" puts the cursor after the last word instead
+                for keys in kind == "add" ? ["cmd+down", "cmd+right"] : ["cmd+a"] {
+                    if let k = Keys.parse(keys) { chord(k.code, k.flags, pid: screen.pid) }
+                }
                 // shortcut: a line break typed as a key would press Return, which sends in chat boxes, so it becomes a space; multi-line typing into web pages needs its own send-safe path
-                keystrokes(text.replacingOccurrences(of: "\n", with: " "), pid: screen.pid)
+                keystrokes(String((lead + text).map { $0.isNewline ? " " : $0 }), pid: screen.pid)
             }
             // text the safety rules questioned stays out of the log
-            return w.settle().merging(["label": el.label, "role": el.role, "text": verdict == .allow ? text : "[withheld]", "tier": "ax"]) { $1 }
+            // The log gets how much was typed, never the words: a dictated message or a password said aloud does not sit in a file for
+            // a month. Text the safety rules questioned is marked, so the Activity list and a saved route leave it out too.
+            return w.settle().merging(["label": el.label, "role": el.role, "tier": "ax"]) { $1 }.merging(verdict == .allow ? ["chars": text.count] : ["text": "[withheld]"]) { $1 }
 
         case "key":
             try needTrust()
@@ -936,7 +970,7 @@ public final class Agent {
             let app = try target()
             let pid = app.processIdentifier
             let under = axElement(axCopy(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)).flatMap { Screen.describe($0, wantPress: false) }
-            let verdict = try gate(a, "Paste \"\(text.prefix(60))\"", element: under.map { ($0.role, $0.label, $0.secure) }, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
+            let verdict = try gate(a, "Paste \"\(Agent.shown(text))\"", element: under.map { ($0.role, $0.label, $0.secure) }, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
             // Pasting never presses Return, so rows and lines go in without sending anything.
             // shortcut: only plain text on the clipboard is put back afterwards, keep every type once someone loses a copied picture this way
             let board = NSPasteboard.general
@@ -953,7 +987,7 @@ public final class Agent {
             CFRunLoopRunInMode(.defaultMode, max(0, 0.5 - (CFAbsoluteTimeGetCurrent() - t0)), false)
             board.clearContents()
             if let kept { board.setString(kept, forType: .string) }
-            return r.merging(["text": verdict == .allow ? text : "[withheld]"]) { $1 }
+            return r.merging(verdict == .allow ? ["chars": text.count] : ["text": "[withheld]"]) { $1 }
 
         case "close_tab":  // one tab of the browser, by its own close button: no other tab comes forward and the window stays
             try needTrust()
@@ -1016,7 +1050,7 @@ public final class Agent {
 
         case "note":
             // nothing happens on screen: the text rides along in what was done, so the planner still has it on the next screen
-            return ["text": a["text"] as? String ?? ""]
+            return ["chars": (a["text"] as? String ?? "").count]
 
         case "look", "screenshot":
             // shortcut: judged by the app in front; a private window showing behind it is still in the picture, hide those apps first if that matters

@@ -15,12 +15,22 @@ public struct Utterances {
 
     public init() {}
 
+    /// The longest thing said that is kept whole, in seconds. Past it the clip is handed on mid-sentence.
+    /// (At 30 s, a minute of dictation on 17 Dec 2026 came as three requests, cut mid-word, and each one wiped the one before.)
+    // shortcut: with steady noise the gate never closes, so a clip of noise now runs this long before it is dropped; a voice detector would end it sooner
+    public static let longest = 120.0
+
+    /// How loud the voice in a clip is: its loud moments, not its one loudest sample, so a pop on the line does not count as a voice.
+    public static func loudness(_ samples: [Float]) -> Float {
+        guard samples.count >= 16 else { return 0 }
+        let some = stride(from: 0, to: samples.count, by: 16).map { abs(samples[$0]) }.sorted()
+        return some[some.count * 995 / 1000]
+    }
+
     /// A faint recording brought up to a normal level, as a headset's microphone in call mode can deliver one.
-    /// Loudness is taken from its loud moments and not from its one loudest sample, so a pop on the line does not hide a quiet voice.
     public static func leveled(_ samples: [Float]) -> [Float] {
         guard samples.count > 1600 else { return samples }
-        let some = stride(from: 0, to: samples.count, by: 16).map { abs(samples[$0]) }.sorted()
-        let loud = some[some.count * 995 / 1000]
+        let loud = loudness(samples)
         guard loud > 0.0005, loud < 0.2 else { return samples }  // silence stays silence, and a normal level is left alone
         let gain = 0.4 / loud
         return samples.map { max(-1, min(1, $0 * gain)) }
@@ -47,7 +57,7 @@ public struct Utterances {
         clip += block
         quiet = loud ? 0 : quiet + Double(block.count) / rate
         let seconds = Double(clip.count) / rate
-        guard quiet >= patience || seconds >= 30 else { return nil }
+        guard quiet >= patience || seconds >= Utterances.longest else { return nil }
         defer {
             speaking = false
             quiet = 0
@@ -72,6 +82,23 @@ public enum Sentences {
             for (j, y) in b.enumerated() { (last, row[j + 1]) = (row[j + 1], min(row[j + 1] + 1, row[j] + 1, last + (x == y ? 0 : 1))) }
         }
         return row[b.count]
+    }
+
+    /// Names a speech model cannot know (a colleague, a product) put back the way the person writes them: "Reka" is Rekha.
+    /// `words` is the person's own list. One heard word is taken for a listed one when four letters in five agree, so an ordinary
+    /// word that close to a listed one is changed too: the list is theirs to keep short. Two heard words are never joined into a
+    /// name here ("seller is" would become Sellerise): those go to the planner, which reads the sentence.
+    public static func spelled(_ text: String, words: [String]) -> String {
+        let known = words.map { (word: $0.trimmingCharacters(in: .whitespaces), letters: Array($0.lowercased().filter { $0.isLetter || $0.isNumber })) }.filter { $0.letters.count >= 4 }
+        guard !known.isEmpty else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { heard -> String in
+            let letters = Array(heard.lowercased().filter { $0.isLetter || $0.isNumber })
+            guard letters.count >= 4, let best = known.map({ (word: $0.word, score: 1 - Double(edits(letters, $0.letters)) / Double(max(letters.count, $0.letters.count))) }).max(by: { $0.score < $1.score }),
+                  best.score >= 0.8 else { return String(heard) }
+            // what came before and after the word stays: an opening quote, the comma or full stop that ended it
+            let lead = heard.prefix { !$0.isLetter && !$0.isNumber }, tail = String(heard.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
+            return String(lead) + best.word + tail
+        }.joined(separator: " ")
     }
 
     /// Two speech models heard the same clip. The stronger one's words are taken only when both heard about as much: a model of its

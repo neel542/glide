@@ -78,6 +78,12 @@ if check("finds the text area", box is not None):
     r = run({"do": "type", "id": box, "text": "Glide live test"})
     check("types into it", r["status"] == "done", f'{r["ms"]} ms, {why(r)}')
     check("the text arrived", "Glide live test" in send(cmd="screen", app="TextEdit").get("elements", ""))
+    # dictation goes on where it stopped: "add" puts words after what the box holds, where "type" would replace them
+    r = run({"do": "add", "id": box, "text": "and a second part."})
+    after = send(cmd="screen", app="TextEdit").get("elements", "")
+    check("more words go after what is there", r["status"] == "done" and "Glide live test and a second part." in after, f'{r["ms"]} ms, {why(r)}')
+    r = run({"do": "type", "id": box, "text": "A line\nbroken in two"})
+    check("a line break in typed text never presses Return", "A line broken in two" in send(cmd="screen", app="TextEdit").get("elements", ""), why(r))
     # a text area has no press action, so this is a real mouse click, which only goes ahead if nothing covers the spot
     r = run({"do": "click", "id": box})
     check("a real mouse click lands", r["status"] == "done", why(r))

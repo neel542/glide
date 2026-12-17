@@ -33,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// The stronger model's reading of the thing being said, begun during its last pause: how many samples it was given, two of
     /// them to know the clip by, and the reading on its way.
     var early: (count: Int, middle: Float, last: Float, reading: Task<(text: String, words: [Word])?, Never>)?
+    var voices: [Float] = []  // how loud the last things said were, to tell a far-off voice from the person's own
     var earlyBusy = false  // one such reading at a time: a speaker who pauses often does not stack them up
     var startedUntil = 0.0  // seconds into the thing being said that Glide has already started on
     var partBusy = false  // one look at the words so far at a time
@@ -69,7 +70,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func applicationDidFinishLaunching(_ note: Notification) {
         Keys.readLayout()
         log = Log(dir: support.appendingPathComponent("log"))
-        if !FileManager.default.fileExists(atPath: configFile.path) { config.save(configFile) }  // so there is a file to edit
+        if !FileManager.default.fileExists(atPath: configFile.path) {
+            // A first launch. Where Option+7 types a character people need (the | of German-style keyboards), taking it as the
+            // shortcut would take that character away from every app, so the shortcut starts as Option+Space there.
+            if !Keys.optionSeven.isEmpty, "|[]{}\\@~".contains(Keys.optionSeven) { config.shortcut = "option+space" }
+            config.save(configFile)  // so there is a file to edit
+        }
 
         let agent = Agent(config: config, log: log) { [unowned self] ask in
             // Called from the work queue; the person answers on screen. Asked through the run loop and not the main queue,
@@ -625,17 +631,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         Task {
             // what is acted on is written by the stronger model; words only listened to for the name stay with the quick one
             let (heard, reused) = await reading(of: clip, rate, sharp: session || armed, begun: session ? begun : nil)
-            let text = (heard?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = Sentences.spelled((heard?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), words: config.words)
+            let loud = Utterances.loudness(clip)
             // How the microphone delivered it, in numbers and never in words: a faint voice, a loud room or a clipped signal
             // can then be told apart from a speech model that simply wrote it wrong.
             let dB = { (x: Float) in Int((20 * log10(max(x, 1e-5))).rounded()) }
             log.write(["do": "clip", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "rate": Int(rate), "chars": text.count,
                        "ms": Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), "early": reused, "model": voice.isBest ? "full" : voice.isSharp ? "small" : "quick",
                        "peak": dB(clip.reduce(0) { max($0, abs($1)) }), "level": dB((clip.reduce(0) { $0 + $1 * $1 } / Float(max(clip.count, 1))).squareRoot()),
-                       "room": dB(voice.waiting.room)])
+                       "voice": dB(loud), "room": dB(voice.waiting.room)])
             let named = Wake.command(in: text, name: config.wakeName)
             // a first sentence started while the rest was still being said is taken off the front
-            let left = from > 0 ? Sentences.text(heard?.words ?? [], after: from) : text
+            let left = from > 0 ? Sentences.spelled(Sentences.text(heard?.words ?? [], after: from), words: config.words) : text
             let request = left.isEmpty ? nil : named ?? (session || armed ? left : nil)
             // While the window is open the person is setting this up: show what was heard, so a name the speech model spells
             // another way can be seen and fixed, and count it in the log (its length, never its words).
@@ -643,6 +650,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
                 overheard = text
                 log.write(["do": "overheard", "seconds": (Double(clip.count) / rate * 10).rounded() / 10, "chars": text.count, "name": named != nil])
             }
+            // Far quieter than everything else said into this microphone: someone across the room, or the person turned away to talk
+            // to somebody else. (17 Dec 2026: two clips 14 and 17 dB under the rest were taken as requests and answered.)
+            let usual = voices.sorted()
+            if session, named == nil, !armed, config.skipOthers, !AskPanel.isUp, usual.count >= 3, loud < usual[usual.count / 2] / 4 {
+                log.write(["do": "skipped", "chars": left.count, "by": "faint"])
+                return live("")
+            }
+            voices = Array((voices + [loud]).suffix(20))
             // "Okay.", "Mm-hmm.": nothing is asked, so no model is. Unless Glide is waiting for an answer, where one word can be it.
             // ("Right." between spoken arrow keys is the key)
             if session, named == nil, !armed, config.skipOthers, !AskPanel.isUp, Sentences.filler(left), !(pilot.steering && left.lowercased().contains("right")) {
@@ -656,7 +671,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     /// The stronger model starts on the words a quarter second into the pause that may end them, so its 0.8 s are spent while
     /// Glide waits for the pause to run out. If the speaker goes on instead, this reading is simply not used.
     func readEarly(_ clip: [Float], _ rate: Double) {
-        guard voice.isSharp, !earlyBusy, !clip.isEmpty else { return }
+        // (a clip past one 35 s window takes a window's time for every 30 s of it: read once, when it has ended)
+        guard voice.isSharp, !earlyBusy, !clip.isEmpty, clip.count <= Int(rate * 35) else {
+            // the reading still running is of an earlier pause: it must not stand in for a clip with more words after it
+            return early = nil
+        }
         earlyBusy = true
         early = (clip.count, clip[clip.count / 2], clip[clip.count - 1], Task {
             let heard = try? await voice.hear(clip, rate: rate, sharp: true)
@@ -682,9 +701,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
     func paused(_ clip: [Float], _ rate: Double, _ tag: Int) {
         guard hearing else { return }
         readEarly(clip, rate)
+        let long = clip.count > Int(rate * 20)  // how a long dictation ends is in its last words: it is not read from its start at every pause
         Task {
-            guard let heard = try? await voice.hear(clip, rate: rate) else { return }
-            let left = Sentences.text(heard.words, after: startedUntil)
+            guard let heard = try? await voice.hear(long ? Array(clip.suffix(Int(rate * 12))) : clip, rate: rate) else { return }
+            let left = long ? heard.text : Sentences.text(heard.words, after: startedUntil)
             // (16 Dec 2026: 0.45, 0.7 and 1.1 s cut the person off in the middle of a thought. A person thinking aloud pauses longer than that.)
             voice.end(after: Pilot.needsNoThought(left) ? 0.5 : Sentences.finished(heard.text) ? 0.9 : 1.6, pause: tag)
         }
@@ -700,10 +720,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             warmedFor = mine
             warm()
         }
+        let long = clip.count > Int(rate * 20)  // and its words so far are shown from its last ones
         Task {
-            let heard = try? await voice.hear(clip, rate: rate)
+            let heard = try? await voice.hear(long ? Array(clip.suffix(Int(rate * 12))) : clip, rate: rate)
             partBusy = false
             guard let heard, hearing, mine == utterance, !heard.text.isEmpty else { return }
+            if long { return live(heard.text) }
             for step in Sentences.ready(heard.words, after: startedUntil) {
                 // Only what needs no model, and only in order: "open Calculator" starts at "open Calculator and...".
                 // A longer instruction is understood whole: cut up, "his channel" and "the second one" would lose what they point at.
@@ -734,7 +756,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         guard session ? hearing && !muted : !busy || Pilot.isStop(request) else { return }
         log.write(["do": "heard", "by": session ? "shortcut" : "name", "chars": request.count])
         // The question before a risky step takes a spoken answer as well as a click: "yes" or the step's own word, "no" or "don't".
-        if AskPanel.isUp, let yes = Pilot.answer(request) {
+        // (not when a call or a video may be what was heard: "okay" from a speaker is not the person's yes)
+        if AskPanel.isUp, direct || !(config.skipOthers && Others.mayBeHeard()), let yes = Pilot.answer(request) {
             let always = yes && Pilot.isAlways(request)
             log.write(["do": "answered", "by": "voice", "yes": yes, "always": always])
             AskPanel.spoken(yes, always: always)
@@ -923,7 +946,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         if failed { hearing = false }  // this Mac has no microphone to open
         log.write(["do": "listening", "on": hearing, "voice": voiceReady, "microphone": mic == .authorized])
         bar.open(hint: hearing ? "Listening. Say it, or type it" : failed ? "The microphone did not start. Type it, or press \(Hotkey.short(config.shortcut)) again"
-            : "Type what you want done")
+            : !voiceReady && mic == .authorized ? "Speech is still loading (the first launch fetches it). Type for now" : "Type what you want done")
         guard hearing else { return }
         warm()
         quietEnds()  // no pill yet: the bar is up in its place and says the same
@@ -1009,7 +1032,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
         let models = NSMenu()
         let offered = pilot.brain.models(at: config.localURL)
         if offered.isEmpty { add("LM Studio is not running", to: models) }
-        for id in offered { add(id, #selector(pickModel), to: models, checked: config.plannerModel == id, value: id) }
+        let planner = offered.isEmpty ? "" : pilot.brain.planner()
+        for id in offered { add(id, #selector(pickModel), to: models, checked: planner == id, value: id) }
         add("Local model").submenu = models
         add("Speak replies", #selector(toggleSpeak), checked: config.speak)
         add("Best hearing (4 GB model)", #selector(toggleBestHearing), checked: config.bestHearing)

@@ -114,7 +114,7 @@ let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
             desk.addSublayer(f)
             desk.addSublayer(text(label, CGRect(x: r.minX + 10, y: r.minY + 7, width: 80, height: 18), 13, faint))
         }
-        let bodyText = "Hi Sam,\n\nThe slides are attached. Shout if anything needs changing before Thursday.\n\nNeel"
+        let bodyText = "Hi Sam,\n\nThe slides are attached. Shout if anything needs changing before Thursday.\n\nAsha"
         desk.addSublayer(text(bodyText, CGRect(x: 172, y: 420, width: 540, height: 180), 14, ink))
         let send = box(Desk.send, NSColor(srgbRed: 0.0, green: 0.48, blue: 1.0, alpha: 1)); send.cornerRadius = 7
         desk.addSublayer(send)

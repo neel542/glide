@@ -32,7 +32,7 @@ public final class Pilot {
     private var via = ""  // what answered it: instant, a recipe, this Mac, Claude
     private var tokens = (0, 0)  // what Claude used on the API key for it
     private var talk: [(asked: String, said: String, at: Double)] = []  // the last few exchanges, so "close it" or "yes, that one" means something
-    private var typed: (text: String, at: Double)?  // the last message Glide typed for the person: "write it here too", "send the message"
+    private var typed: (text: String, at: Double, label: String)?  // the last message Glide typed for the person: "write it here too", "send the message"
     private var arrow = 0.0  // when an arrow key was last pressed for a spoken "left" or "down"
     /// Arrow keys are being said one after another (a game, a list), so a bare "right" is the key and not a word of agreement.
     public var steering: Bool { CFAbsoluteTimeGetCurrent() - arrow < 15 }
@@ -151,7 +151,7 @@ public final class Pilot {
         var lines = talk.filter { now - $0.at < 600 }.flatMap { ["User: \($0.asked)", "You: \($0.said)"] }
         // what was dictated stays at hand: "write it here too", "send the message" and a second paragraph all lean on it
         if let typed, now - typed.at < 600 {
-            lines.append("(The last message you typed for the user: \"\(typed.text.prefix(600))\". If they ask for the message again, it is this one.)")
+            lines.append("(The last message you typed for the user: \"\(typed.text.prefix(2000))\". If they ask for the message again, it is this one.)")
         }
         return lines
     }
@@ -174,6 +174,7 @@ public final class Pilot {
         case "click": return "click \(label ?? a["target"] as? String ?? a["id"] as? String ?? "")"
         case "burst": return "click \(label ?? a["id"] as? String ?? "") \(a["times"] as? String ?? "many") times"
         case "type": return "type \"\(a["text"] as? String ?? "")\"" + (label.map { " in \($0)" } ?? "")
+        case "add": return "add \"\(a["text"] as? String ?? "")\"" + (label.map { " to \($0)" } ?? "")
         case "key": return "press \(a["keys"] as? String ?? "")"
         case "open_url": return "open \(URL(string: a["url"] as? String ?? "")?.host ?? "link")"
         case "open_tiled": return "open \(Agent.urls(a["urls"] as? String ?? "").count) pages side by side"
@@ -190,6 +191,42 @@ public final class Pilot {
         case "ask_user": return "ask you"
         default: return a["do"] as? String ?? "?"
         }
+    }
+
+    /// Dictation goes on where it stopped. More words for the box Glide last typed in are sent by the planner as "type", which wipes
+    /// the box (17 Dec 2026: three parts of one message, each typed over the last). They become "add", which puts them after what
+    /// the box holds, as any dictation does. Not when the person asked for the text to be changed, and not when the planner typed
+    /// the earlier message again with the new words in it.
+    public static func goesOn(_ actions: [[String: Any]], after typed: (text: String, label: String)?, request: String, label: (String) -> String?) -> [[String: Any]] {
+        guard let typed, request.firstMatch(of: #/(?i)\b(instead|replace|rewrite|reword|rephrase|change|shorter|longer|format|fix|correct|clear|delete|remove|erase|start over|again|translate|back)\b/#) == nil else { return actions }
+        return actions.map { a in
+            guard a["do"] as? String == "type", let text = a["text"] as? String, let id = a["id"] as? String, label(id) == typed.label,
+                  !text.contains(typed.text.prefix(30)) else { return a }
+            return a.merging(["do": "add"]) { $1 }
+        }
+    }
+
+    /// What Glide did, said from the steps that ran. The planner writes its line before anything happens, and it has claimed what
+    /// was not done ("Closed the tab." over a click on New tab, 17 Dec 2026), so once a step has changed something its line is not
+    /// the reply. Nil when nothing was changed (an answer, a summary, something pointed at): then the planner's words stand.
+    static func account(_ trail: [[String: Any]], said: String) -> String? {
+        let reads: Set = ["note", "look", "point", "circle", "wait_for", "ignore", "ask_user"]
+        let past = ["click": "clicked", "type": "typed", "add": "added", "press": "pressed", "open": "opened", "paste": "pasted",
+                    "close": "closed", "save": "saved", "window:": "changed the window:"]
+        let told = trail.filter { !reads.contains($0["do"] as? String ?? "") }.map { (a: [String: Any]) -> String in
+            var b = a
+            if let t = b["text"] as? String, t.count > 40 { b["text"] = String(t.prefix(40)) + "…" }
+            if let n = b["times"] as? Int { b["times"] = String(n) }
+            let label = b["label"] as? String ?? ""
+            let line = describe(b, label: label.isEmpty ? "it" : label), verb = String(line.prefix { $0 != " " })
+            return (past[verb] ?? verb) + line.dropFirst(verb.count)
+        }
+        guard let last = told.last else { return nil }
+        var line = told.count <= 3 ? told.joined(separator: ", then ") : "\(told.count) steps, the last: \(last)"
+        line = line.prefix(1).uppercased() + line.dropFirst() + "."
+        // what was noted or looked at was for an answer, and the planner's line carries it: it stays, with what was done after it
+        let answered = trail.contains { ["note", "look"].contains($0["do"] as? String ?? "") } && !said.isEmpty
+        return answered ? "\(said) (\(line))" : line
     }
 
     /// Runs actions with live progress, and remembers the ones that worked.
@@ -288,7 +325,7 @@ public final class Pilot {
     }
 
     /// "Go back to Claude and Ty. Did you...": a speech model drops the end of "type" before a pause, and the order to type is lost
-    /// with it. Seen in Neel's session of 16 Dec 2026, where Glide then answered the dictated question itself.
+    /// with it. Seen in a session on 16 Dec 2026, where Glide then answered the dictated question itself.
     // shortcut: the one word measured so far; add another command word here when a session shows it cut the same way
     public static func mend(_ spoken: String) -> String {
         spoken.replacing(#/(?i)\b(and|then|now|here|just|please|to) (?:ty|tie|typ)[.,:]? +(?=[A-Z"])/#) { "\($0.1) type: " }
@@ -456,7 +493,7 @@ public final class Pilot {
             if cloud, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
                 recipes.save(recipe)
             }
-            return finish(.idle, "done", line)
+            return finish(.idle, "done", Pilot.account(trail, said: line) ?? line)
         }
         if cloud { via = key == Brain.onPlan ? "Claude, on your plan" : "Claude, on your key" }
         var failures = 0, refusals = 0, empty = 0, before = Data()
@@ -478,6 +515,8 @@ public final class Pilot {
                 return stuck("the local model did not answer", "\(error)")
             }
             plan.actions = Agent.tidy(plan.actions) { [agent] id in agent.screen.elements[id].map { $0.role == "radiobutton" && !$0.inWeb } ?? false }
+            let fresh = typed.flatMap { CFAbsoluteTimeGetCurrent() - $0.at < 600 ? (text: $0.text, label: $0.label) : nil }
+            plan.actions = Pilot.goesOn(plan.actions, after: fresh, request: text) { [agent] id in agent.screen.elements[id]?.label }
             log.write(key == Brain.onPlan ? ["do": "claude_plan", "model": config.planModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : cloud ? ["do": "claude_api", "model": config.claudeModel, "in": plan.tokensIn, "out": plan.tokensOut, "ms": plan.ms]
                 : ["do": "plan", "ms": plan.ms, "steps": plan.actions.count, "lines": screen["count"] as? Int ?? 0])
@@ -536,8 +575,11 @@ public final class Pilot {
             }
             before = shape
             onState?(.acting, plan.say)
-            if let text = plan.actions.last(where: { ["type", "paste"].contains($0["do"] as? String ?? "") })?["text"] as? String, text.count >= 25 {
-                typed = (text, CFAbsoluteTimeGetCurrent())
+            if let last = plan.actions.last(where: { ["type", "add", "paste"].contains($0["do"] as? String ?? "") }), let text = last["text"] as? String {
+                let now = CFAbsoluteTimeGetCurrent(), adds = last["do"] as? String == "add"
+                // what is added joins the message it was added to, so "send the message" and "put it back" mean all of it
+                let label = (last["id"] as? String).flatMap { agent.screen.elements[$0]?.label } ?? ""
+                if adds, let typed, now - typed.at < 600 { self.typed = (typed.text + " " + text, now, label) } else if adds || text.count >= 25 { typed = (text, now, label) }
             }
             let r = run(plan.actions)
             switch r["status"] as? String {
@@ -653,6 +695,9 @@ public final class Pilot {
             onState?(.acting, "")
             agent.remote = true
             defer { agent.remote = false }
+            // judged by the task the AI app says it is on: "send it", said to Glide an hour ago, is not a yes to this send
+            agent.said = msg["request"] as? String ?? ""
+            agent.before = ""
             if let told = msg["request"] as? String, !told.isEmpty, told != request {  // Claude started a different task
                 request = told
                 trail = []

@@ -62,9 +62,11 @@ public struct History {
         guard var data = try? JSONSerialization.data(withJSONObject: e, options: [.sortedKeys]) else { return }
         data.append(10)
         if let h = try? FileHandle(forWritingTo: file) {
-            defer { try? h.close() }
-            _ = try? h.seekToEnd()
+            let size = (try? h.seekToEnd()) ?? 0
             try? h.write(contentsOf: data)
+            try? h.close()
+            // the list shows the newest hundred and is read every two seconds while the window is open: a Mac that stays on is cut back too
+            if size > 1_000_000 { _ = History(file: file) }
         } else {
             FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
         }

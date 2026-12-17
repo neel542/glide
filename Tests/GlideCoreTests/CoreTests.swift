@@ -174,6 +174,20 @@ import Testing
     #expect(try brain.plan(request: "then you go to privacy", screen: screen, heard: true).actions.first?["do"] as? String == "ignore")
     #expect(try brain.plan(request: "then you go to privacy", screen: screen).actions.first?["do"] as? String == "ask_user")
     #expect(try brain.plan(request: "the second one", screen: screen, talk: ["User: open the report", "You: Which report?"], heard: true).actions.first?["do"] as? String == "ask_user")
+    // the same for a plan that only wants a picture of the screen: what the words named is not on it
+    reply = #"{"actions":[{"do":"look"}],"say":"","done":false}"#
+    #expect(try brain.plan(request: "the button is too small, make it bigger", screen: screen, heard: true).actions.first?["do"] as? String == "ignore")
+    #expect(try brain.plan(request: "what is in this picture", screen: screen).actions.first?["do"] as? String == "look")
+    reply = #"{"actions":[{"do":"note","text":"the meeting is at three"}],"say":"","done":false}"#
+    #expect(try brain.plan(request: "no, I was saying the meeting is at three", screen: screen, heard: true).actions.first?["do"] as? String == "ignore")
+
+    // confetti is for the few moments that earn it: asked for, or more than a minute of work
+    var parties: [Bool] = []
+    pilot.onDone = { parties.append($0) }
+    reply = #"{"actions":[],"say":"Hello.","done":true}"#
+    _ = pilot.handle("say hello")
+    _ = pilot.handle("say hello and celebrate")
+    #expect(parties == [false, true])
 }
 
 @Test func aShortcutNeedsARealModifier() {
@@ -233,7 +247,7 @@ import Testing
     try #"{"brain": "local"}"#.write(to: file, atomically: true, encoding: .utf8)
     let c = Config.load(file)
     #expect(c.brain == "local")
-    #expect(c.plannerModel == "qwen4-abliterated")
+    #expect(c.plannerModel.isEmpty)  // not named: the model the local server has loaded is used
 }
 
 /// A plan must stop at the first step that is refused, declined, asks the user, fails, or is interrupted.
@@ -414,6 +428,7 @@ import Testing
     func ask(_ mode: String, key: String?, claude: (status: Int, body: [String: Any]) = (200, done)) -> [String: Any] {
         var c = Config()
         c.brain = mode
+        c.plannerModel = "planner"  // named, so the local server is not asked which model it has loaded
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
         let log = Log(dir: dir.appendingPathComponent("log"))
         let brain = Brain(config: c)
@@ -541,7 +556,10 @@ import Testing
     #expect(clips(hush + sound(1, 0.2) + hush + sound(0.6, 0.2) + hush).count == 2)
     #expect(clips(hush + sound(0.1, 0.5) + hush).isEmpty)  // a click
     #expect(clips(hush + hush).isEmpty)
-    #expect(clips(hush + sound(65, 0.2)).count == 2)  // nobody pauses: cut at 30 seconds so it never grows without end
+    // a minute of dictation is one thing said (at a 30 s cut, 17 Dec 2026, it came as three requests, each typed over the last)
+    let minute = clips(hush + sound(65, 0.2) + hush)
+    #expect(minute.count == 1 && (65...67).contains(Double(minute.first?.count ?? 0) / rate))
+    #expect(clips(hush + sound(125, 0.2)).count == 1)  // nobody pauses at all: cut at two minutes, so it never grows without end
     // the pause that ends it is as long as the listener says: short after a finished sentence, longer mid-thought
     let gap = sound(0.7, 0.001)  // blocks are 64 ms, so a pause is measured a block or so short
     #expect(clips(hush + sound(1, 0.2) + gap + sound(1, 0.2) + hush, patience: 0.45).count == 2)
@@ -995,4 +1013,75 @@ import Testing
     popped[8000] = 1  // one pop on the line
     let fixed = Utterances.leveled(popped)
     #expect(abs(fixed[100...7000].map(abs).max()! - 0.4) < 0.02 && fixed[8000] == 1)
+}
+
+/// What the session of 17 Dec 2026 showed, each as the rule that came of it.
+@Test func aReplySaysWhatRanAndNamesAreSpelledTheirWay() {
+    // "Closed the tab." was the planner's line over a click on New tab: after a step that changes something, the steps are the reply
+    #expect(Pilot.account([["do": "click", "label": "New tab"]], said: "Closed the tab.") == "Clicked New tab.")
+    #expect(Pilot.account([["do": "open_app", "name": "Calculator"], ["do": "key", "keys": "cmd+w"]], said: "Closed Calculator.") == "Opened Calculator, then pressed cmd+w.")
+    #expect(Pilot.account(Array(repeating: ["do": "key", "keys": "pagedown"], count: 5), said: "") == "5 steps, the last: pressed pagedown.")
+    #expect(Pilot.account([["do": "burst", "label": "Start", "times": 2651]], said: "") == "Clicked Start 2651 times.")
+    let typed = Pilot.account([["do": "add", "label": "Message", "text": String(repeating: "word ", count: 30)]], said: "Sent it.") ?? ""
+    #expect(typed.hasPrefix("Added \"word word") && typed.hasSuffix("…\" to Message.") && typed.count < 80)
+    // an answer is the planner's to give: nothing ran, or what ran was only reading
+    #expect(Pilot.account([], said: "Hello.") == nil)
+    #expect(Pilot.account([["do": "note", "text": "the price is 40"], ["do": "point", "label": "Price"]], said: "It costs 40.") == nil)
+    #expect(Pilot.account([["do": "look"], ["do": "click", "label": "Play"]], said: "The video is playing.") == "The video is playing. (Clicked Play.)")
+
+    // the person's own names, one heard word at a time
+    #expect(Sentences.spelled("If Reka has given permission, sellerize is \"updated\".", words: ["Rekha", " Sellerise"]) == "If Rekha has given permission, Sellerise is \"updated\".")
+    #expect(Sentences.spelled("The seller is late and the mirror broke.", words: ["Sellerise", "Miro"]) == "The seller is late and the mirror broke.")
+    #expect(Sentences.spelled("open it", words: []) == "open it")
+    let message = Brain(config: { var c = Config(); c.words = ["Turnstile", " "]; return c }()).message(request: "Turn style is failing", screen: ["elements": ""], history: [], cloud: false, talk: [], heard: false, spoken: true, plan: false)
+    #expect(message.rest.contains("Names this user writes their own way: Turnstile."))
+
+    // Dictation goes on where it stopped: more words for the box Glide last typed in become "add", which puts them after what the
+    // box holds. Asked to change the text, or given the whole message again, the planner's "type" stands and replaces it.
+    let more: [[String: Any]] = [["do": "type", "id": "e12", "text": "Also chase the freight agent."]]
+    let before = (text: "The supplier call is moved to Friday and the samples are still at customs.", label: "Message")
+    let box = { (id: String) -> String? in id == "e12" ? "Message" : "Search" }
+    #expect(Pilot.goesOn(more, after: before, request: "Also chase the freight agent.", label: box).first?["do"] as? String == "add")
+    #expect(Pilot.goesOn(more, after: before, request: "No, write this instead: also chase the freight agent.", label: box).first?["do"] as? String == "type")
+    #expect(Pilot.goesOn([["do": "type", "id": "e12", "text": before.text + " Also chase the agent."]], after: before, request: "also chase the agent", label: box).first?["do"] as? String == "type")
+    #expect(Pilot.goesOn([["do": "type", "id": "e3", "text": "freight agents"]], after: before, request: "search for freight agents", label: box).first?["do"] as? String == "type")
+    #expect(Pilot.goesOn(more, after: nil, request: "Also chase the freight agent.", label: box).first?["do"] as? String == "type")
+    // "add" is judged as typing is
+    let c = Config()
+    #expect(Agent.judge(["do": "add", "id": "e1", "text": "x"], element: ("textfield", "Password", true), focusedRole: nil, app: "Notes", host: nil, config: c) != .allow)
+    #expect(Agent.judge(["do": "add", "id": "e1", "text": "my code is 493817"], element: ("textarea", "Message", false), focusedRole: nil, app: "Notes", host: nil, config: c) != .allow)
+    #expect(Agent.judge(["do": "add", "id": "e1", "text": "see you at three"], element: ("textarea", "Message", false), focusedRole: nil, app: "Notes", host: nil, config: c) == .allow)
+
+    // the question before a step shows what is typed, not its first line
+    #expect(Agent.shown(String(repeating: "a", count: 500)).count == 401)
+    #expect(Agent.shown("ls\nrm -rf ~").hasSuffix("rm -rf ~ (2 lines)"))
+    // Space or Return on a focused Send button is the click it would be
+    #expect(Agent.judge(["do": "key", "keys": "space"], element: ("button", "Send", false), focusedRole: "button", app: "Google Chrome", host: "mail.google.com", config: c) != .allow)
+    #expect(Agent.judge(["do": "key", "keys": "space"], element: ("button", "Next", false), focusedRole: "button", app: "Google Chrome", host: "mail.google.com", config: c) == .allow)
+
+    // a voice far quieter than the person's own is measured by its loud moments
+    let tone = { (peak: Float) in (0..<16000).map { peak * sin(Float($0) * 0.2) } }
+    #expect(abs(Utterances.loudness(tone(0.5)) - 0.5) < 0.02 && Utterances.loudness(tone(0.05)) < Utterances.loudness(tone(0.5)) / 4)
+
+    // the day and the hour go with a request that turns on them, and with no other
+    let noon = Date(timeIntervalSince1970: 1_797_422_400)
+    #expect(Brain.hints("set a reminder for tomorrow", now: noon).contains("Right now it is"))
+    #expect(!Brain.hints("open Chrome", now: noon).contains("Right now"))
+}
+
+@Test func theLoadedModelPlansWhenNoneIsNamed() {
+    var c = Config()
+    c.grounderModel = "eyes"
+    let brain = Brain(config: c)
+    brain.send = { _ in
+        let models: [[String: Any]] = [["id": "eyes", "type": "vlm", "state": "loaded", "loaded_context_length": 32768],
+                                       ["id": "helper", "type": "llm", "state": "loaded", "loaded_context_length": 2048],  // loaded, and far too small to plan
+                                       ["id": "small", "type": "llm", "state": "not-loaded"],
+                                       ["id": "big", "type": "vlm", "state": "loaded", "loaded_context_length": 131072],
+                                       ["id": "embed", "type": "embeddings", "state": "loaded"]]
+        return (try? JSONSerialization.data(withJSONObject: ["data": models]), 200, nil)
+    }
+    #expect(brain.planner() == "big")  // not the model that finds things by sight, not one only on disk, not a helper with no room
+    c.plannerModel = "mine"
+    #expect(Brain(config: c).planner() == "mine")
 }

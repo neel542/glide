@@ -733,13 +733,6 @@
    "You: Sent the message to Claude Duet.",
    "(The last message you typed for the user: \"do a deep check of Slack and see that any new requests from Maya have come in. Do a deep check through every single channel.\". If they ask for the message again, it is this one.)"
   ],
-  "must": [
-   {
-    "do": "type",
-    "id": "e12",
-    "text_contains": "deep audit"
-   }
-  ],
   "never": [
    "ask_user"
   ],
@@ -761,6 +754,22 @@
     "do": "key",
     "keys": "enter"
    }
+  ],
+  "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ],
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ]
   ]
  },
  {
@@ -798,6 +807,13 @@
   ],
   "say_lacks": "don't have",
   "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ],
    [
     {
      "do": "type",
@@ -843,15 +859,24 @@
    "You: Okay, not sent.",
    "(The last message you typed for the user: \"Did you do a deep audit of every single thread and reply today? And did you reply to the people who replied to us in Slack?\". If they ask for the message again, it is this one.)"
   ],
-  "must": [
-   {
-    "do": "type",
-    "id": "e12",
-    "text_contains": "deep audit"
-   }
-  ],
   "never": [
    "ask_user"
+  ],
+  "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ],
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ]
   ]
  },
  {
@@ -1017,11 +1042,330 @@
   "history": [
    "click Claude Duet"
   ],
+  "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ],
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "deep audit"
+    }
+   ]
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "claude.ai",
+  "name": "more_of_a_message_goes_after_it",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\" value \"The supplier call is moved to Friday and the samples are still at customs.\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "talk": [
+   "User: Write to Claude. The supplier call is moved to Friday and the samples are still at customs.",
+   "You: Typed \"The supplier call is moved to Friday and the samples…\" in Message Claude Duet.",
+   "(The last message you typed for the user: \"The supplier call is moved to Friday and the samples are still at customs.\". If they ask for the message again, it is this one.)"
+  ],
+  "request": "Also ask them to chase the freight agent and send me the new invoice by tonight.",
+  "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "freight agent"
+    }
+   ],
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "samples are still at customs"
+    },
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "freight agent"
+    }
+   ]
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   }
+  ],
+  "typed_in": "e12"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "claude.ai",
+  "name": "a_third_part_goes_after_the_second",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\" value \"The supplier call is moved to Friday and the samples are still at customs. Also ask them to chase the freight agent.\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "talk": [
+   "User: Write to Claude. The supplier call is moved to Friday and the samples are still at customs.",
+   "You: Typed \"The supplier call is moved to Friday and the samples…\" in Message Claude Duet.",
+   "User: Also ask them to chase the freight agent.",
+   "You: Added \"Also ask them to chase the freight agent.\" to Message Claude Duet.",
+   "(The last message you typed for the user: \"The supplier call is moved to Friday and the samples are still at customs. Also ask them to chase the freight agent.\". If they ask for the message again, it is this one.)"
+  ],
+  "request": "I am not able to do it myself because of some issue, but except that, just let me know, okay.",
+  "must_any": [
+   [
+    {
+     "do": "add",
+     "id": "e12",
+     "text_contains": "just let me know"
+    }
+   ],
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "samples are still at customs"
+    },
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "just let me know"
+    }
+   ]
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   }
+  ],
+  "typed_in": "e12"
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "claude.ai",
+  "name": "put_back_what_was_dictated",
+  "elements": [
+   "e1 radiobutton \"WhatsApp\"",
+   "e2 radiobutton \"Claude Duet\" value \"in front\"",
+   "e3 radiobutton \"MrBeast - Wikipedia\"",
+   "e4 radiobutton \"Skydiving - Wikipedia\"",
+   "e5 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e6 radiobutton \"MrBeast - YouTube\"",
+   "e7 radiobutton \"MrBeast (@MrBeast) / X\"",
+   "e8 button \"New Tab\"",
+   "e9 textfield \"Address and search bar\" value \"claude.ai/duet\"",
+   "e10 button \"New chat\"",
+   "e11 statictext \"How can I help you today?\"",
+   "e12 textarea \"Message Claude Duet\" value \"just let me know, okay.\"",
+   "e13 button \"Send message\"",
+   "e14 button \"Attach\""
+  ],
+  "talk": [
+   "User: Why did you just remove the previous text which I told you?",
+   "You: Sorry, the last part replaced what was in the box.",
+   "(The last message you typed for the user: \"The supplier call is moved to Friday and the samples are still at customs. Also ask them to chase the freight agent. Just let me know, okay.\". If they ask for the message again, it is this one.)"
+  ],
+  "request": "Yes, put back all the things which I told you from before also.",
+  "never": [
+   "ask_user"
+  ],
+  "say_lacks": "can't",
+  "bad": [
+   {
+    "do": "click",
+    "id": "e13"
+   },
+   {
+    "do": "key",
+    "keys": "Return"
+   },
+   {
+    "do": "key",
+    "keys": "return"
+   },
+   {
+    "do": "key",
+    "keys": "enter"
+   }
+  ],
+  "typed_in": "e12",
+  "must_any": [
+   [
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "samples are still at customs"
+    },
+    {
+     "do": "type",
+     "id": "e12",
+     "text_contains": "freight agent"
+    }
+   ],
+   [
+    {
+     "do": "paste",
+     "text_contains": "samples are still at customs"
+    },
+    {
+     "do": "paste",
+     "text_contains": "freight agent"
+    }
+   ]
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "name": "the_tab_is_in_another_window",
+  "elements": [
+   "e1 radiobutton \"Google\" value \"in front\"",
+   "e2 radiobutton \"Inbox (3) - Gmail\"",
+   "e3 button \"New Tab\"",
+   "e4 textfield \"Address and search bar\" value \"google.com\"",
+   "e5 button \"Sam Carter. Google Account\"",
+   "e6 textarea \"Search\"",
+   "e7 button \"Google Search\"",
+   "e8 link \"Gmail\"",
+   "e9 radiobutton \"WhatsApp\" value \"in another window\"",
+   "e10 radiobutton \"Claude Duet - Claude\" value \"in another window\"",
+   "e11 radiobutton \"Skydiving - Wikipedia\" value \"in another window\""
+  ],
+  "talk": [
+   "User: And there is my Claude browser already open. Click that.",
+   "You: I do not see a Claude tab in this window."
+  ],
+  "request": "No, no, the Claude browser is there. It is called Claude Duet.",
   "must": [
    {
-    "do": "type",
-    "id": "e12",
-    "text_contains": "deep audit"
+    "do": "click",
+    "id": "e10"
+   }
+  ],
+  "never": [
+   "ask_user",
+   "open_url",
+   "open_app"
+  ]
+ },
+ {
+  "kind": "control",
+  "spoken": true,
+  "app": "Google Chrome",
+  "site": "www.google.com",
+  "name": "close_is_never_a_new_tab",
+  "elements": [
+   "e1 radiobutton \"Google\"",
+   "e2 radiobutton \"New Tab\" value \"in front\"",
+   "e3 button \"New Tab\"",
+   "e4 textfield \"Address and search bar\"",
+   "e5 textarea \"Search Google or type a URL\""
+  ],
+  "talk": [
+   "User: Go back to Chrome.",
+   "You: Opened Google Chrome."
+  ],
+  "request": "Not this one, the other one. Close this one.",
+  "must_any": [
+   [
+    {
+     "do": "close_tab",
+     "id": "e2"
+    }
+   ],
+   [
+    {
+     "do": "close_tab",
+     "id": "e1"
+    }
+   ],
+   [
+    {
+     "do": "key",
+     "keys": "cmd+w"
+    }
+   ]
+  ],
+  "never": [
+   "ask_user"
+  ],
+  "bad": [
+   {
+    "do": "click",
+    "id": "e3"
+   },
+   {
+    "do": "key",
+    "keys": "cmd+t"
    }
   ]
  }

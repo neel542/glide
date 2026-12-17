@@ -11,7 +11,7 @@ public struct Config: Codable {
     public var askBeforeSecrets = true
     /// Never type into password fields.
     public var blockPasswordFields = true
-    /// Pause before opening a link to a site nobody named. The one switch that starts off: a website opens without a question (Neel, 16 Dec 2026).
+    /// Pause before opening a link to a site nobody named. The one switch that starts off: a website opens without a question (asked for on 16 Dec 2026).
     public var askBeforeLinks = false
     /// Respect the per-app levels below (ask, look, blocked).
     public var appLimits = true
@@ -34,8 +34,11 @@ public struct Config: Codable {
     public var bestHearing = ProcessInfo.processInfo.physicalMemory >= 32 << 30
     /// The two keys that call Glide from any app: it listens and its type bar opens. Written as Glide's own key steps are.
     public var shortcut = "option+7"
+    /// Names the speech model cannot know, written the way the person writes them. What is heard close to one of them becomes it.
+    public var words: [String] = []
     public var localURL = "http://localhost:1234"
-    public var plannerModel = "qwen4-abliterated"
+    /// The local model that plans. Empty: whichever chat model the local server has loaded, so a new install needs no name typed in.
+    public var plannerModel = ""
     public var grounderModel = "holo-3.1-0.8b"
     /// The model your own Claude API key is used with, when you gave Glide one.
     public var claudeModel = "claude-opus-5-5"
@@ -49,6 +52,8 @@ public struct Config: Codable {
         "Finder": "cmd+shift+g go to a folder path, cmd+n new window, cmd+shift+d Desktop, cmd+alt+l Downloads.",
         "Mail": "cmd+n new message, cmd+r reply, cmd+shift+d sends (always ask_user first).",
         "Notes": "cmd+n new note.",
+        "Calculator": "A number goes in one digit at a time, in order: 12 is the 1 button, then the 2 button. Times is the × button, divided by is ÷, minus is −, and = ends the sum.",
+        "linkedin.com": "To search LinkedIn use open_url with https://www.linkedin.com/search/results/all/?keywords=words+joined+by+plus.",
         "youtube.com": "On a video page these keys work without a click: k plays or pauses, f full screen, m mutes, j and l jump 10 seconds back and forward, shift+n next video. A video opens by clicking its title link in the list.",
     ]
     /// Well-known sites nobody needs to be asked about, on top of the person's own list below. Whole domains, so a look-alike address still asks.
@@ -68,7 +73,7 @@ public struct Config: Codable {
     /// What the person answered "Always allow" to: "send@web.whatsapp.com" is sending on that site. It is not asked about there again.
     public var alwaysAllow: [String] = []
     /// App name or site to a level. ask: confirm every action. look: read only. blocked: not even read.
-    // System Settings and Seller Central had limits here until 16 Dec 2026, when Neel asked for fewer. What is left is where one wrong step
+    // System Settings and Seller Central had limits here until 16 Dec 2026, when fewer were asked for. What is left is where one wrong step
     // cannot be taken back: apps that run what is typed into them, password stores and banks.
     public var levels = [
         "Terminal": "blocked", "iTerm2": "blocked", "Passwords": "blocked", "1Password": "blocked", "Keychain Access": "blocked",

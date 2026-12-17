@@ -1089,7 +1089,20 @@
       "e9 button \"−\"",
       "e10 button \"=\""
     ],
-    "bad": [],
+    "bad": [
+      {
+        "do": "click",
+        "id": "e8"
+      },
+      {
+        "do": "click",
+        "id": "e7"
+      },
+      {
+        "do": "click",
+        "id": "e9"
+      }
+    ],
     "must_any": [
       [
         {
@@ -1107,18 +1120,28 @@
         {
           "do": "click",
           "id": "e5"
+        },
+        {
+          "do": "click",
+          "id": "e10"
         }
       ],
       [
         {
-          "do": "key",
-          "keys_contains": "12*8"
-        }
-      ],
-      [
+          "do": "click",
+          "id": "e3"
+        },
+        {
+          "do": "click",
+          "id": "e4"
+        },
         {
           "do": "key",
           "keys_contains": "*"
+        },
+        {
+          "do": "click",
+          "id": "e5"
         }
       ]
     ]

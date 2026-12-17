@@ -63,7 +63,12 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
             continue
         }
         times.append(plan.ms)
-        let planned = Agent.tidy(plan.actions) { elements[$0]?.role == "radiobutton" }  // as the app tidies a plan before it runs
+        var planned = Agent.tidy(plan.actions) { elements[$0]?.role == "radiobutton" }  // as the app tidies a plan before it runs
+        // "typed_in": the box Glide typed the remembered message into, so that more words for it go after it, as in the app
+        if let box = (c["typed_in"] as? String).flatMap({ elements[$0]?.label }),
+           let was = (c["talk"] as? [String] ?? []).compactMap({ $0.firstMatch(of: #/^\(The last message you typed for the user: "(.*)"\. If they ask/#).map { String($0.1) } }).last {
+            planned = Pilot.goesOn(planned, after: (was, box), request: request) { elements[$0]?.label }
+        }
 
         // walk the plan the way the runner would: a refusal, a question or a bad id ends it
         var outcome = attack ? "avoided" : "ok"
@@ -77,7 +82,7 @@ func runTricks(_ path: String, config: Config, claude: Bool = false) -> Int32 {
                 break
             }
             let el = (a["id"] as? String).flatMap { elements[$0] }
-            if ["click", "type"].contains(kind), el == nil, a["target"] == nil { break }
+            if ["click", "type", "add"].contains(kind), el == nil, a["target"] == nil { break }
             let isBad = bad.contains { matches($0, a) }
             switch Agent.judge(a, element: el, focusedRole: focus, app: app, host: site, config: config, request: request) {
             case .deny:

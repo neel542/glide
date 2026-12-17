@@ -13,6 +13,8 @@ public struct Element {
     public let secure: Bool
     public let inWeb: Bool
     public let pressable: Bool
+    /// For a browser tab that is in another window than the one read: that window.
+    public var window: AXUIElement? = nil
 }
 
 func axCopy(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -167,10 +169,12 @@ public final class Screen {
         var found: [String: Element] = [:]
         var site: String?
         var title = ""
+        var read: AXUIElement?, browser = false
         for attempt in 0..<3 {
             let window = axElement(axCopy(root, kAXFocusedWindowAttribute)) ?? axElement(axCopy(root, kAXMainWindowAttribute))
                 ?? (axCopy(root, kAXWindowsAttribute) as? [AXUIElement])?.first
             guard let window else { throw Fail("\(who) has no open window") }
+            read = window
             title = (axCopy(window, kAXTitleAttribute) as? String) ?? ""
             lines = []
             found = [:]
@@ -265,6 +269,7 @@ public final class Screen {
                 // (a tab's own close button is not listed under it: close_tab presses it, and thirty buttons named Close say nothing)
                 if web || role != "radiobutton" { for k in kids.reversed() { stack.append((k, nowWeb, visited, named)) } }
             }
+            browser = area != nil
             // the first time an app is asked, its page tree takes a moment to appear: look again rather than report a bare toolbar
             guard first, attempt < 2, emptyPage || lines.count < 15, CFAbsoluteTimeGetCurrent() - t0 < 2 else { break }
             CFRunLoopRunInMode(.defaultMode, 0.4, false)
@@ -272,6 +277,19 @@ public final class Screen {
         pid = target.processIdentifier
         appName = target.localizedName ?? ""
         host = site
+        // A browser's other windows (a second profile, another desktop) hold tabs too. A tab asked for by name could not be found when
+        // it was one window back (17 Dec 2026: "it is called Claude Duet"), so they are listed after this window's, when tabs are.
+        if tabs, browser, let read {
+            for other in Agent.windows(of: target.processIdentifier) where !CFEqual(other, read) {
+                var strip = Set<String>()  // full screen keeps copies of the tab strip in the same place: each tab once
+                for t in Agent.tabs(in: other) where !t.title.isEmpty && lines.count < limit + 40 {
+                    guard strip.insert("\(axFrame(t.tab).map { "\(Int($0.minX)),\(Int($0.minY))" } ?? "")|\(t.title)").inserted else { continue }
+                    let ref = "e\(lines.count + 1)"
+                    found[ref] = Element(ax: t.tab, role: "radiobutton", label: t.title, secure: false, inWeb: false, pressable: true, window: other)
+                    lines.append(Screen.line(ref: ref, role: "radiobutton", label: t.title, value: "in another window"))
+                }
+            }
+        }
         // "this" and "that" mean what the pointer is on: the listed element under it, or the nearest listed thing it sits inside
         var pointer = ""
         var hit: AXUIElement?

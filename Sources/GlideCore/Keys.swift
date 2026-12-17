@@ -17,6 +17,9 @@ public enum Keys {
     /// A key code is a position, not a letter: position 0 is A on a US keyboard and Q on a French one, where Cmd+A sent blind would quit the app.
     nonisolated(unsafe) static var layout: [String: CGKeyCode] = [:]
 
+    /// What Option and the 7 key type on this keyboard: "|" on German-style layouts, where the default shortcut would take it away.
+    public private(set) static var optionSeven = ""
+
     /// Call once at launch, on the main thread: the system's keyboard calls refuse any other.
     // shortcut: read once, so a keyboard layout switched while Glide runs is missed until it is reopened; listen for the layout-changed notice if that bites
     public static func readLayout() {
@@ -25,6 +28,12 @@ public enum Keys {
         let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
         data.withUnsafeBytes { bytes in
             guard let keyboard = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
+            var dead7: UInt32 = 0, count7 = 0
+            var chars7 = [UniChar](repeating: 0, count: 4)
+            if UCKeyTranslate(keyboard, 26, UInt16(kUCKeyActionDown), UInt32(optionKey >> 8) & 0xFF, UInt32(LMGetKbdType()),
+                              OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead7, 4, &count7, &chars7) == noErr, count7 == 1 {
+                optionSeven = String(utf16CodeUnits: chars7, count: 1)
+            }
             for code in CGKeyCode(0)..<50 {
                 var dead: UInt32 = 0, count = 0
                 var chars = [UniChar](repeating: 0, count: 4)
