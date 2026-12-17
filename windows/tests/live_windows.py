@@ -157,7 +157,9 @@ def clear_desktop():
     buf = ctypes.create_unicode_buffer(64)
     for h, _, _ in screen.Screen.windows():
         u.GetClassNameW(h, buf, 64)
-        if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"):
+        if buf.value == "#32770":  # a dialog has no taskbar button, so minimised it would sit on the desktop: hidden instead
+            u.ShowWindow(h, 0)
+        elif buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"):
             u.ShowWindow(h, 6)  # SW_MINIMIZE
 
 
@@ -265,6 +267,7 @@ def steps():
             check("Glide clicked 1 + 2 = and the display shows 3", any(t.strip() in ("3", "Display is 3") for t in texts), f"result {r}, texts {texts[:12]}, steps {app.history.recent(1)}")
             shot("calculator")
 
+        clear_desktop()  # Notepad and Calculator would cover the mail window and the settings
         mail = subprocess.Popen([sys.executable, "-c", MAIL])
         wait(lambda: window_rect("New message - Mail"), 10)
         time.sleep(0.5)
