@@ -258,6 +258,11 @@ def steps():
     on_ui(lambda: (app.loop.stop(), app.root.destroy()))
 
 
+# a hang shows up as where every thread is, once a minute, and the whole test gives up after six minutes
+faulthandler.dump_traceback_later(60, repeat=True, file=sys.__stdout__)
+watchdog = threading.Timer(360, lambda: (print("--- gave up after six minutes", flush=True), faulthandler.dump_traceback(file=sys.__stdout__), os._exit(1)))
+watchdog.daemon = True
+watchdog.start()
 winput.dpi_aware()
 root = tk.Tk()
 app = App(root)

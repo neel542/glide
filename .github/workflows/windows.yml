@@ -27,6 +27,7 @@ jobs:
 
       - name: Live test on the Windows desktop
         run: python tests/live_windows.py
+        timeout-minutes: 8
 
       - name: Build Glide.exe
         if: always()
