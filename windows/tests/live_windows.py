@@ -5,6 +5,7 @@ opens Notepad and Calculator and takes screenshots, so run it on a test machine 
 
 Prints one line per check and exits 1 if any failed. Screenshots go to windows/docs/shots/.
 """
+import faulthandler
 import json
 import os
 import re
@@ -150,6 +151,10 @@ def request(text, seconds=40.0):
     app.done.clear()
     on_ui(lambda: app.submit(text))
     if not app.done.wait(seconds):
+        print(f"--- '{text}' did not finish in {seconds:.0f} s. Where every thread is:", flush=True)
+        faulthandler.dump_traceback(file=sys.__stdout__, all_threads=True)
+        logs = sorted((Path(os.environ["GLIDE_HOME"]) / "log").glob("*.jsonl"))
+        print("--- Glide's log:\n" + (logs[-1].read_text(encoding="utf-8")[-3000:] if logs else "(none)"), flush=True)
         return {"status": "timeout", "say": ""}
     return app.last
 
@@ -262,6 +267,8 @@ def guarded():
     try:
         steps()
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         check("the live test ran to the end", False, repr(e))
         app.ui.put(root.destroy)
 

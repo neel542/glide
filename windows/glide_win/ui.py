@@ -3,8 +3,10 @@ Everything on screen runs on the tkinter thread; requests run on one worker thre
 import ctypes
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
+import traceback
 from tkinter import ttk
 
 from . import keystore, winloop, winput
@@ -336,10 +338,13 @@ class App:
         with auto.UIAutomationInitializerInThread():
             while True:
                 text = self.work.get()
-                winput.bring_to_front(self.agent.screen.fallback)
                 try:
+                    winput.bring_to_front(self.agent.screen.fallback)
                     self.last = self.pilot.handle(text)
                 except Exception as e:  # a bug must not end the worker: it is said, logged, and the next request works
+                    if sys.stderr:  # a windowed Glide.exe has nowhere to print
+                        traceback.print_exc()
+                    self.agent.log.write({"do": "crash", "detail": repr(e)})
                     self.last = {"status": "error", "say": f"Something went wrong: {e}"}
                     self.ui.put(lambda: self.overlay.show("stopped", self.last["say"]))
                 self.done.set()
