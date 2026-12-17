@@ -76,7 +76,8 @@ def hints(request: str, screen: dict) -> str:
     if re.search(r"\b(write|type|draft|compose|jot|note down)\b", request, re.I) and not re.search(r"\b(send|post|submit|reply)\b", request, re.I):
         h += ("Typing is not sending: after the text is in, do not press Return and do not click Send unless the user asked for it to be sent, "
               "and say it is typed, never that it was sent. Type the user's words for the message whole, as they wrote them: do not shorten them, "
-              "and do not answer a question that is part of them.\n")
+              "and do not answer a question that is part of them. Do not ask for what they left out (a subject line, a greeting): "
+              "type the message from their words and leave the rest empty.\n")
     if '" value "in front"' in screen.get("elements", "") and re.search(r"\b(tabs?|pages?|close|closed|switch|go(ing)? (back )?to|back to)\b", request, re.I):
         h += ("The browser's open tabs are the tab lines, and the one with value \"in front\" is showing now: never click that one, you are there "
               "already, so go on to the rest of what was asked. To close a tab the only step is {\"do\": \"close_tab\", \"id\": \"<tab id>\"}, once for "

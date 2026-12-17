@@ -1,0 +1,53 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install uiautomation anthropic pillow pyinstaller
+
+      - name: Unit tests
+        run: python tests/test_core.py
+
+      - name: Live test on the Windows desktop
+        run: python tests/live_windows.py
+
+      - name: Build Glide.exe
+        if: always()
+        run: python -m PyInstaller --onefile --noconsole --name Glide --collect-all uiautomation --collect-submodules comtypes glide.py
+
+      - name: Check the exe answers as an MCP server
+        if: always()
+        shell: python
+        run: |
+          import json, subprocess
+          msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                  {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+          out = subprocess.run(["dist/Glide.exe", "mcp"], input="".join(json.dumps(m) + "\n" for m in msgs),
+                               capture_output=True, text=True, timeout=60).stdout
+          print(out)
+          assert '"get_screen"' in out, "Glide.exe mcp did not list its tools"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Glide-windows
+          path: |
+            windows/dist/Glide.exe
+            windows/docs/shots/*.png

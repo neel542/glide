@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from . import apps as applist
 from . import guard
-from .screen import INPUTS, Fail
+from .screen import Fail
 
 
 class Stop(Exception):
