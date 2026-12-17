@@ -22,11 +22,11 @@ With both, the local model answers most requests in under a second and the conne
 
 | Your Mac | Load in LM Studio | Memory | Everyday requests planned right |
 |---|---|---|---|
-| 48 GB or more | Qwen4 35B, 4-bit MLX | about 36 GB | 45 to 48 of 48, about 0.6 s a plan |
-| 16 to 32 GB | Holo-3.1-4B, 8-bit MLX | about 5 GB | 33 of 48, about 0.44 s a plan |
+| 48 GB or more | Qwen4 35B, 4-bit MLX (`mlx-community/Qwen4-35B-A3B-4bit`) | about 36 GB | 45 to 48 of 48, about 0.6 s a plan |
+| 16 to 32 GB | Holo-3.1-4B, 8-bit MLX (`mlx-community/Holo-3.1-4B-8bit`) | about 5 GB | 33 of 48, about 0.44 s a plan |
 | Any | nothing (Connected AI only) | 0.2 to 0.6 GB for the app | about 3.5 s a plan with Claude. With ChatGPT, 45 of 48 and about 7.5 s a plan |
 
-Glide uses whichever chat model LM Studio has loaded, so there is nothing to set. The small model plans worse and is easier to trick, so use it in Hybrid mode with the safety switches on.
+Paste the name in brackets into LM Studio's search to find the model. Glide uses whichever chat model LM Studio has loaded, so there is nothing to set. The small model plans worse and is easier to trick, so use it in Hybrid mode with the safety switches on.
 
 These numbers come from one Mac Studio (M5 Max, 64 GB) running a modified (abliterated) build of Qwen4 35B. The official build has not been measured here.
 
@@ -34,7 +34,11 @@ To click things that have no readable label, also load `Holo-3.1-0.8B` (8-bit ML
 
 ## Install
 
-Clone this repo, then build and open the app:
+Get the code, then build and open the app:
+
+```bash
+git clone https://github.com/neel542/glide && cd glide
+```
 
 ```bash
 ./build.sh install
@@ -51,6 +55,26 @@ A small ring appears in the menu bar. Open its menu and click each permission li
 - **Screen Recording** (optional) is only for clicking things that have no readable label.
 
 The first launch downloads the speech models: about 1.2 GB, or about 4.7 GB on a Mac with 32 GB or more, where Best hearing is on to start with. Until they arrive the bar says so and you can type.
+
+### Or let Claude Code set it up
+
+Paste this into [Claude Code](https://claude.com/claude-code) and answer its questions:
+
+```text
+Set up Glide on my Mac for me. Glide is a free app that works my Mac from typed or spoken requests.
+Its code is at https://github.com/neel542/glide and its README explains the install.
+
+1. Check that this Mac has Apple silicon and macOS 14 or later. If it does not, stop and tell me.
+2. Install Xcode's command line tools if they are missing.
+3. Clone the repo into my home folder and run ./build.sh install in it.
+4. Ask me what should do the thinking: a model on this Mac in LM Studio, Claude or ChatGPT on my own
+   plan, or both. For a model on this Mac, pick the one from the README's table that fits this
+   Mac's memory and walk me through loading it in LM Studio.
+5. Open ~/Applications/Glide.app and tell me where the Accessibility and Microphone switches are,
+   one click at a time. I turn them on myself.
+
+Before you install or download anything, tell me what it is and wait for my yes.
+```
 
 macOS ties the Accessibility switch to the app's signature, so each rebuild looks like a new app and the switch has to be turned on again. To stop that, make a certificate once: Keychain Access, Certificate Assistant, Create a Certificate, name `Glide Dev`, type Code Signing. `build.sh` uses it when it is there.
 
@@ -69,6 +93,7 @@ Things to try:
 - "Type: I will be ten minutes late." (It types and does not send.)
 - "Show me where the search box is."
 - "Close the Wikipedia tabs."
+- "Which model are you using?" Then "Change the model to Claude." ("Switch to hybrid" puts your Mac first again.)
 - "Stop." (Or press Escape twice, or touch the mouse.)
 
 A glow round the screen shows what Glide is doing: cyan while your Mac thinks, violet while Claude does, amber while it waits for your yes, red when it stopped. A small button beside Glide's writing stops a task, or mutes the microphone when nothing is running.

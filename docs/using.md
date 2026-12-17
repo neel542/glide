@@ -187,6 +187,6 @@ Measured on a Mac Studio (M5 Max, 64 GB) on 16 December 2026.
 | Light | Holo-3.1-4B, 8-bit | about 6.5 GB (5.2 planner, 1.0 sight model, app) | about 6.5 GB | 33 of 48, median 0.44 s a plan | 16 GB Macs. It plans worse and is easier to steer, so use it in Hybrid mode with the safety switches on |
 | Connected AI only | none on the Mac | 0.15 to 0.6 GB | about 1.3 GB (speech models) | not measured | any Apple Silicon Mac. Every request uses your Claude or ChatGPT plan |
 
-Glide uses the chat model LM Studio has loaded unless you pick one in the menu under Local model. Pick the mode and the connected AI under Thinks with.
+Glide uses the chat model LM Studio has loaded unless you pick one in the menu under Local model. Pick the mode and the connected AI under Thinks with, or ask: "which model are you using?", "change the model to Claude", "use the local model", "switch to hybrid". Asking for Claude or ChatGPT sends all the thinking there until you ask for something else.
 
 Best hearing adds 4.1 GB on disk. The app itself stays at 0.2 to 0.6 GB; the model's file is mapped on top of that (4.3 GB shown as resident), which the system can take back when memory is short.

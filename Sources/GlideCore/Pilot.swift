@@ -16,6 +16,8 @@ public final class Pilot {
     /// A task ended well. For the overlay's finish mark.
     /// A task ended well. True when it earned a celebration: the person asked for one, or it was more than a minute of work.
     public var onDone: ((Bool) -> Void)?
+    /// Called with the settings when a request changed them ("change the model to Claude"), so the app can save them.
+    public var onConfig: ((Config) -> Void)?
     /// Words heard in a session were taken as not said to Glide, and nothing was done with them.
     public var onSkipped: (() -> Void)?
     /// Shows and speaks a line to the user.
@@ -111,6 +113,36 @@ public final class Pilot {
         if !text.isEmpty { say?(text) }
         record(status, text)
         return ["status": status, "say": text]
+    }
+
+    /// Glide's own thinking, told or changed with no model asked. Asking for Claude or ChatGPT means all of it goes there,
+    /// so the next answer is that one's and its speed can be felt; "hybrid" puts this Mac first again.
+    private func think(_ what: Thinks) -> [String: Any] {
+        var c = config
+        switch what {
+        case .tell: break
+        case .local: c.brain = "local"
+        case .hybrid: c.brain = "auto"
+        case .claude:
+            guard codeFound() || claudeConnected || apiKey() != nil else { return finish(.stopped, "error", "Claude is not set up on this Mac. Install Claude Code and sign in, or add a Claude API key from Glide's menu.") }
+            (c.connect, c.brain) = ("claude", "connected")
+        case .chatgpt:
+            guard chatgptFound() else { return finish(.stopped, "error", "ChatGPT is not set up on this Mac. Install the ChatGPT app and sign in.") }
+            (c.connect, c.brain) = ("chatgpt", "connected")
+        }
+        if what != .tell {
+            config = c
+            onConfig?(c)
+            log.write(["do": "thinks", "mode": c.brain, "with": c.connect])
+        }
+        via = "Instant"
+        let ai = c.connect == "chatgpt" ? "ChatGPT" : c.connect == "claude" || claudeConnected || apiKey() != nil ? "Claude" : ""
+        let mac = c.plannerModel.isEmpty ? "the model in LM Studio" : c.plannerModel
+        switch c.brain {
+        case "local": return finish(.idle, "done", "This Mac only: \(mac).")
+        case "connected" where !ai.isEmpty: return finish(.idle, "done", "\(ai) does all the thinking now.")
+        default: return finish(.idle, "done", ai.isEmpty ? "This Mac: \(mac). No connected AI is picked." : "Hybrid: \(mac) on this Mac first, then \(ai) for the hard tasks.")
+        }
     }
 
     /// Writes the request in hand to the Activity list, once, and remembers the exchange for a follow-up.
@@ -346,6 +378,36 @@ public final class Pilot {
         spoken.replacing(#/(?i)\b(and|then|now|here|just|please|to) (?:ty|tie|typ)[.,:]? +(?=[A-Z"])/#) { "\($0.1) type: " }
     }
 
+    /// What the words ask about Glide's own thinking: to be told it, or to move it to this Mac, to both, to Claude or to ChatGPT.
+    public enum Thinks: Equatable { case tell, local, hybrid, claude, chatgpt }
+    /// "Change the model to Claude", "use the local model", "which model are you using?". `after` is the request before this one:
+    /// "change it to Claude" is about the model only when that one was.
+    /// shortcut: "the model" is always Glide's own, even with a model picker on screen; read the screen first if that ever bites.
+    static func thinks(_ request: String, after: String = "") -> Thinks? {
+        let t = request.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        // words to pass on ("ask ChatGPT which model you use") are a task for the screen
+        guard t.split(separator: " ").count <= 16, !t.contains(#/\b(ask|type|write|search|google|message|email|reply)\b/#) else { return nil }
+        if t.contains(#/\b(which|what) (ai |llm )?(model|brain|llm) (are|is|do|does|am|did)\b.*\b(you|glide|i talking)\b|\bare you (using |running |on )?(the |a )?(local|claude|chat ?gpt|qwen)\b|\bam i talking (to|with) (the |a )?(local|claude|chat ?gpt)/#) { return .tell }
+        if t.contains(#/^((switch|change|go|set)( it| back| the mode)? to |use |turn on )?hybrid( mode)?$/#) { return .hybrid }
+        let who = "(claude|chat ?gpt|gpt|local|qwen|this mac|offline|hybrid|both)", the = "(?:the |a |my |your )?"
+        var forms = [
+            #"\b(?:change|switch|set|swap|move|put|turn|make|use)\b.*\b(?:model|brain|llm)\b.*\b(?:to|as|into|with|on|be) \#(the)\#(who)\b"#,  // change the model to Claude
+            #"\b(?:use|try|switch to|change to|go back to|run on|move to) \#(the)\#(who)(?: s)? (?:model|brain|llm)\b"#,                       // use the local model
+            #"\b(?:think|thinking|plan|planning) (?:with|on) \#(the)\#(who)\b"#,                                                             // think with Claude
+            #"\buse \#(who) instead\b"#,
+            #"^(?:(?:switch|change|go|set)(?: it| back| the mode)? to |use |turn on )?\#(who) (?:only|mode)$"#,                                   // Claude only
+        ]
+        if !after.isEmpty, thinks(after) != nil {  // the talk is already about the model, so "it" is the model
+            forms.append(#"\b(?:change|switch|set|swap|move|put|make)\b (?:it|that|this|yourself|you) (?:back )?(?:to|into|as|on) \#(the)\#(who)\b"#)
+            forms.append(#"^(?:(?:ok(?:ay)?|no|yes|and|now|please|can you|could you) )*(?:use|try|switch to|change to) \#(the)\#(who)(?: now| please)?$"#)
+        }
+        for form in forms {
+            guard let m = t.firstMatch(of: try! Regex(form)), let w = m.output[1].substring else { continue }
+            return w == "claude" ? .claude : w.hasSuffix("gpt") ? .chatgpt : ["hybrid", "both"].contains(w) ? .hybrid : .local
+        }
+        return nil
+    }
+
     /// "Go to WhatsApp", "switch back to the Claude tab": the name of the place, so the browser's own tabs are looked through first.
     static func goTo(_ request: String) -> String? {
         let t = bare(request).lowercased()
@@ -447,6 +509,8 @@ public final class Pilot {
         if let memory, !unsure, let fact = Pilot.toRemember(request) { return remember(fact, in: memory) }
         // a sound check gets its answer at once ("Hey Glide, can you hear me?" was answered "I am not sure what to do", 17 Dec 2026)
         if !unsure, Pilot.soundCheck(request) { return finish(.idle, "done", "Yes, I can hear you.") }
+        // "change the model to Claude" is about Glide itself, not a page ("Opened claude.ai", then "I don't see a model selector", 18 Dec 2026)
+        if !unsure, !text.contains("\n"), let what = Pilot.thinks(text, after: talk.last.map({ CFAbsoluteTimeGetCurrent() - $0.at < 120 ? $0.asked : "" }) ?? "") { return think(what) }
 
         // a route the person taught comes first, even for words that are simple enough to need no model
         if let hit = recipes.find(request) {

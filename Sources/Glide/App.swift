@@ -110,6 +110,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObje
             self.hud.steps(lines, done: done)
         } }
         pilot.onDone = { [unowned self] big in DispatchQueue.main.async { self.hud.finish(confetti: big) } }
+        pilot.onConfig = { [unowned self] c in DispatchQueue.main.async {  // "change the model to Claude": the same two settings the menu sets
+            (self.config.brain, self.config.connect) = (c.brain, c.connect)
+            self.config.save(self.configFile)
+        } }
         // so the person knows they were heard, why nothing happened, and how to be taken at their word
         pilot.onSkipped = { [unowned self] in DispatchQueue.main.async { MainActor.assumeIsolated {
             if self.busy <= 1 { self.flash("Heard, but not taken as said to me. Start with \"\(self.config.wakeName)\" to be sure.") }

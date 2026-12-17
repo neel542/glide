@@ -1122,7 +1122,7 @@ import Testing
     #expect(Pilot.account([["do": "look"], ["do": "click", "label": "Play"]], said: "The video is playing.") == "The video is playing. (Clicked Play.)")
 
     // the person's own names, one heard word at a time
-    #expect(Sentences.spelled("If Reka has given permission, sellerize is \"updated\".", words: ["Rekha", " Sellerise"]) == "If Rekha has given permission, Sellerise is \"updated\".")
+    #expect(Sentences.spelled("If Anita has signed it off, sellerize is \"updated\".", words: ["Anitha", " Sellerise"]) == "If Anitha has signed it off, Sellerise is \"updated\".")
     #expect(Sentences.spelled("The seller is late and the mirror broke.", words: ["Sellerise", "Miro"]) == "The seller is late and the mirror broke.")
     #expect(Sentences.spelled("open it", words: []) == "open it")
     let message = Brain(config: { var c = Config(); c.words = ["Turnstile", " "]; return c }()).message(request: "Turn style is failing", screen: ["elements": ""], history: [], cloud: false, talk: [], heard: false, spoken: true)
@@ -1196,4 +1196,48 @@ import Testing
     #expect(brain.planner() == "big")  // not the model that finds things by sight, not one only on disk, not a helper with no room
     c.plannerModel = "mine"
     #expect(Brain(config: c).planner() == "mine")
+}
+
+@Test func theModelIsChangedByAskingAndNoModelIsAsked() {
+    // his three sentences on 18 Dec 2026: the second opened claude.ai and the third was asked where the model selector is
+    #expect(Pilot.thinks("Which model are you using right now?") == .tell)
+    #expect(Pilot.thinks("Can you change the Can you change it to Claude?", after: "Which model are you using right now?") == .claude)
+    #expect(Pilot.thinks("No, no, no, I I'm telling can you change the model to Claude?") == .claude)
+    #expect(Pilot.thinks("Can you change it to Claude?") == nil)  // nothing about the model was said before, so "it" may be on the page
+    let cases: [(String, Pilot.Thinks?)] = [
+        ("switch the model to ChatGPT", .chatgpt), ("change your brain to chat gpt", .chatgpt), ("use the local model", .local),
+        ("go back to the local model please", .local), ("this Mac only", .local), ("Claude only", .claude), ("think with Claude", .claude),
+        ("hybrid mode", .hybrid), ("switch to hybrid", .hybrid), ("what model do you use?", .tell), ("are you using Claude?", .tell),
+        ("am I talking to the local model", .tell),
+        ("go to Claude", nil), ("open ChatGPT", nil), ("change the font to Arial", nil), ("which model is best for coding", nil),
+        ("ask ChatGPT what model do you use", nil), ("type: change the model to Claude", nil),
+    ]
+    for (said, want) in cases { #expect(Pilot.thinks(said) == want, "\(said)") }
+
+    var local = 0, saved: [Config] = []
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+    let log = Log(dir: dir.appendingPathComponent("log"))
+    let brain = Brain(config: Config())
+    brain.send = { _ in
+        local += 1
+        return (nil, 500, nil)
+    }
+    let pilot = Pilot(agent: Agent(config: Config(), log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+    pilot.history = History(file: dir.appendingPathComponent("history.jsonl"))
+    pilot.onConfig = { saved.append($0) }
+    (pilot.apiKey, pilot.codeFound, pilot.chatgptFound) = ({ nil }, { false }, { false })
+
+    // nothing of Claude's is on this Mac: it says so and changes nothing
+    var r = pilot.handle("change the model to Claude")
+    #expect(r["status"] as? String == "error" && (r["say"] as? String ?? "").contains("not set up") && pilot.config.brain == "auto" && saved.isEmpty)
+
+    pilot.codeFound = { true }
+    r = pilot.handle("change the model to Claude")
+    #expect(r["say"] as? String == "Claude does all the thinking now." && pilot.config.brain == "connected" && pilot.config.connect == "claude")
+    #expect(saved.last?.connect == "claude" && pilot.history?.recent().first?["by"] as? String == "Instant")
+    #expect(pilot.handle("which model are you using?")["say"] as? String == "Claude does all the thinking now.")
+    // "it" is the model now, because the request before was about the model
+    #expect(pilot.handle("ok change it to hybrid")["say"] as? String == "Hybrid: the model in LM Studio on this Mac first, then Claude for the hard tasks.")
+    #expect(pilot.handle("use the local model")["say"] as? String == "This Mac only: the model in LM Studio." && pilot.config.brain == "local")
+    #expect(saved.count == 3 && local == 0)  // told and changed without asking any model
 }

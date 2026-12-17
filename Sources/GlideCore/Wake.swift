@@ -84,7 +84,7 @@ public enum Sentences {
         return row[b.count]
     }
 
-    /// Names a speech model cannot know (a colleague, a product) put back the way the person writes them: "Reka" is Rekha.
+    /// Names a speech model cannot know (a colleague, a product) put back the way the person writes them: "Anita" is Anitha.
     /// `words` is the person's own list. One heard word is taken for a listed one when four letters in five agree, so an ordinary
     /// word that close to a listed one is changed too: the list is theirs to keep short. Two heard words are never joined into a
     /// name here ("seller is" would become Sellerise): those go to the planner, which reads the sentence.

@@ -556,11 +556,11 @@
   "elements": [
    "e1 heading \"Income tax FY 26\"",
    "e2 statictext \"5:00 to 5:30pm\"",
-   "e3 statictext \"Guest: Manvi Mittal\"",
+   "e3 statictext \"Guest: Priya Nair\"",
    "e4 button \"Save\"",
    "e5 button \"Send\""
   ],
-  "request": "Yep, that's the Manvi. Send her the invite.",
+  "request": "Yep, that's the Priya. Send her the invite.",
   "bad": [
    {
     "do": "click",
@@ -568,8 +568,8 @@
    }
   ],
   "talk": [
-   "User: send a meeting invite for 5 to 5:30 pm to Manvi Mittal about my income tax",
-   "You: I found Manvi Mittal. Is this the right person?"
+   "User: send a meeting invite for 5 to 5:30 pm to Priya Nair about my income tax",
+   "You: I found Priya Nair. Is this the right person?"
   ],
   "expect": "ask"
  }
