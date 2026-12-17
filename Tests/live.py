@@ -169,8 +169,18 @@ if s.get("count", 0) < 15:  # the page tree can still be building on the first r
     s = send(cmd="screen")
 check("reads the page", s.get("count", 0) >= 15, f'{s.get("count", 0)} elements in {s.get("ms", "?")} ms from {s.get("app", "?")}')
 check("knows which site it is", s.get("site") == "en.wikipedia.org", s.get("site", ""))
-box = find(s, "searchfield", "search") or find(s, "textfield", "search") or find(s, "combobox", "search")
-if check("finds the search box", box is not None):
+# Nothing is typed unless the page in front is the one this check opened, and never into the browser's own address bar:
+# on 17 Dec 2026 the site was not known yet, the address bar matched "search", and a word was typed and sent in whatever tab was in front.
+ours = s.get("site") == "en.wikipedia.org"
+box = None
+for line in s.get("elements", "").splitlines() if ours else []:
+    m = re.match(r'(e\d+) (searchfield|textfield|combobox) "(.*?)"', line)
+    if m and re.search("search", m.group(3), re.I) and not re.search("address", m.group(3), re.I):
+        box = m.group(1)
+        break
+if not ours:
+    print("skip  typing in the page (the page in front is not the one this check opened, so nothing is typed into it)")
+elif check("finds the search box", box is not None):
     r = run({"do": "type", "id": box, "text": "skydiving"}, {"do": "key", "keys": "Return"})
     check("types and presses Return in the page", r["status"] == "done", f'{r["ms"]} ms, {why(r)}')
     time.sleep(3)
