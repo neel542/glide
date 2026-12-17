@@ -90,11 +90,11 @@ Path(os.environ["GLIDE_HOME"]).mkdir(parents=True, exist_ok=True)
 
 import tkinter as tk  # noqa: E402
 
+from glide_win import screen, winput  # noqa: E402  (first: it picks the COM apartment before uiautomation loads comtypes)
+from glide_win.ui import App, SettingsWindow  # noqa: E402
+
 import uiautomation as auto  # noqa: E402
 from PIL import ImageGrab  # noqa: E402
-
-from glide_win import screen, winput  # noqa: E402
-from glide_win.ui import App, SettingsWindow  # noqa: E402
 
 failures = []
 

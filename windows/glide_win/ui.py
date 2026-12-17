@@ -105,6 +105,9 @@ class Bar:
         self.w.geometry(f"+{x}+{self.w.winfo_screenheight() // 6}")
         self.w.deiconify()
         self.w.lift()
+        self.w.update_idletasks()
+        # tkinter's focus_force alone does not take the keyboard from another app: Windows only lets a process with fresh input do that
+        winput.bring_to_front(int(self.w.wm_frame(), 16))
         self.w.focus_force()
         self.entry.focus_set()
 

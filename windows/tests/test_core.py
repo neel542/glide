@@ -402,6 +402,11 @@ class MCP(unittest.TestCase):
             self.assertEqual(s.handle({"jsonrpc": "2.0", "id": 5, "method": "nope"})["error"]["code"], -32601)
 
 
+class ComApartment(unittest.TestCase):
+    def test_every_thread_joins_the_multithreaded_apartment(self):
+        self.assertEqual(sys.coinit_flags, 0)  # set by importing glide_win, before comtypes reads it
+
+
 class NoSecretsInFiles(unittest.TestCase):
     def test_no_key_field_in_settings(self):
         self.assertFalse(any("key" in f.lower() and f != "alwaysAllow" for f in Config.__dataclass_fields__))
