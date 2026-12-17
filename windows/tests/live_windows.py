@@ -91,6 +91,7 @@ Path(os.environ["GLIDE_HOME"]).mkdir(parents=True, exist_ok=True)
 import tkinter as tk  # noqa: E402
 
 from glide_win import screen, winput  # noqa: E402  (first: it picks the COM apartment before uiautomation loads comtypes)
+from glide_win.config import Config  # noqa: E402
 from glide_win.ui import App, SettingsWindow  # noqa: E402
 
 import uiautomation as auto  # noqa: E402
@@ -136,15 +137,54 @@ def wait(cond, seconds=10.0):
     return False
 
 
-def shot(name, window=None):
-    """The whole screen, or the area round one of Glide's windows."""
+def shot(name, window=None, margin=40, around=None):
+    """The whole screen, or the area round one of Glide's windows (and `around`, another window's (left, top, right, bottom))."""
     time.sleep(0.4)
     SHOTS.mkdir(parents=True, exist_ok=True)
     box = None
     if window is not None:
         x, y, w, h = on_ui(lambda: (window.winfo_rootx(), window.winfo_rooty(), window.winfo_width(), window.winfo_height()))
-        box = (max(0, x - 40), max(0, y - 40), x + w + 40, y + h + 40)
+        l, t, r, b = (min(x, around[0]), min(y, around[1]), max(x + w, around[2]), max(y + h, around[3])) if around else (x, y, x + w, y + h)
+        sw, sh = on_ui(lambda: (app.root.winfo_screenwidth(), app.root.winfo_screenheight()))
+        box = (max(0, l - margin), max(0, t - margin), min(sw, r + margin), min(sh, b + margin))
     ImageGrab.grab(bbox=box, all_screens=True).save(SHOTS / f"{name}.png")
+
+
+def clear_desktop():
+    """Minimises every other app's window (the runner's console above all), so the pictures have the plain desktop behind them."""
+    import ctypes
+    u = ctypes.windll.user32
+    buf = ctypes.create_unicode_buffer(64)
+    for h, _, _ in screen.Screen.windows():
+        u.GetClassNameW(h, buf, 64)
+        if buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"):
+            u.ShowWindow(h, 6)  # SW_MINIMIZE
+
+
+# A stand-in for the mail app the send question is about, in its own process, drawn behind the question box for the picture.
+# The click itself is judged on a fixed screen with the same lines, as a hosted runner has no signed-in mail app.
+MAIL = """
+import tkinter as tk
+r = tk.Tk(); r.title("New message - Mail"); r.geometry("620x400+202+150"); r.configure(padx=16, pady=12)
+f = ("Segoe UI", 12)
+row = tk.Frame(r); row.pack(fill="x"); tk.Label(row, text="To", font=f, width=8, anchor="w").pack(side="left")
+e = tk.Entry(row, font=f); e.insert(0, "team@example.com"); e.pack(side="left", fill="x", expand=True)
+row = tk.Frame(r); row.pack(fill="x", pady=8); tk.Label(row, text="Subject", font=f, width=8, anchor="w").pack(side="left")
+e = tk.Entry(row, font=f); e.insert(0, "Lunch"); e.pack(side="left", fill="x", expand=True)
+t = tk.Text(r, font=f, height=9); t.insert("1.0", "Lunch at 1?"); t.pack(fill="both", expand=True)
+tk.Button(r, text="Send", font=f, width=10, bg="#2563eb", fg="white").pack(anchor="e", pady=(10, 0))
+r.mainloop()
+"""
+
+
+def window_rect(title):
+    import ctypes
+    from ctypes import wintypes
+    h = ctypes.windll.user32.FindWindowW(None, title)
+    rc = wintypes.RECT()
+    if not h or not ctypes.windll.user32.GetWindowRect(h, ctypes.byref(rc)):
+        return None
+    return rc.left, rc.top, rc.right, rc.bottom
 
 
 def request(text, seconds=40.0):
@@ -183,7 +223,7 @@ def fixed_screen():
     els = {"e1": screen.Element(Dummy(), "textarea", "Message body", False, True, False),
            "e2": screen.Element(Dummy(), "button", "Send", False, True, True),
            "e3": screen.Element(Dummy(), "button", "Buy now", False, True, True)}
-    return {"status": "ok", "app": "Microsoft Edge", "site": "mail.example.com", "window": "New message", "found": els,
+    return {"status": "ok", "app": "Mail", "site": "", "window": "New message - Mail", "found": els,
             "elements": 'e1 textarea "Message body" value "Lunch at 1?"\ne2 button "Send"\ne3 button "Buy now"'}
 
 
@@ -192,10 +232,11 @@ def steps():
         time.sleep(1.0)
         check("the shortcut alt+7 was registered", app.loop.hotkey_ok is True)
         check("the tray icon was added", app.loop.tray_ok is True)
+        clear_desktop()
 
         winput.chord("alt+7")
         if check("alt+7 opens the type bar", wait(lambda: on_ui(lambda: app.bar.visible), 5)):
-            shot("type-bar", app.bar.w)
+            shot("type-bar", app.bar.w, margin=120)
             winput.type_text("open notepad")
             winput.chord("Return")
             app.done.wait(20)  # the request is still settling once the window shows
@@ -224,12 +265,15 @@ def steps():
             check("Glide clicked 1 + 2 = and the display shows 3", any(t.strip() in ("3", "Display is 3") for t in texts), f"result {r}, texts {texts[:12]}, steps {app.history.recent(1)}")
             shot("calculator")
 
+        mail = subprocess.Popen([sys.executable, "-c", MAIL])
+        wait(lambda: window_rect("New message - Mail"), 10)
+        time.sleep(0.5)
         app.agent.fixed = fixed_screen()
         try:
             app.done.clear()
             on_ui(lambda: app.submit("email this to the team and send it"))
             if check("a send step raises the question box", wait(lambda: on_ui(lambda: app.ask_box is not None), 15)):
-                shot("question", app.ask_box.w)
+                shot("question", app.ask_box.w, margin=30, around=window_rect("New message - Mail"))
                 on_ui(lambda: app.ask_box.no.invoke())
             app.done.wait(15)
             check("saying no stops the send", (app.last or {}).get("status") == "declined", str(app.last))
@@ -237,13 +281,20 @@ def steps():
             check("a buy step is refused with no question", r.get("status") == "denied" and on_ui(lambda: app.ask_box is None), str(r))
         finally:
             app.agent.fixed = None
+            mail.kill()
 
         on_ui(lambda: app.overlay.show("acting", "Typing in Notepad"))
         check("the overlay shows", on_ui(lambda: app.overlay.w.state() != "withdrawn"))
         shot("overlay")
         on_ui(app.overlay.hide)
 
-        win = on_ui(lambda: SettingsWindow(app, first=True))
+        def first_run():  # what a new user sees: the default settings, shown but never saved over the test's own
+            mine, app.config = app.config, Config()
+            try:
+                return SettingsWindow(app, first=True)
+            finally:
+                app.config = mine
+        win = on_ui(first_run)
         check("the settings window opens", on_ui(lambda: win.w.winfo_exists() == 1))
         shot("settings", win.w)
         on_ui(win.w.destroy)
