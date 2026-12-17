@@ -24,7 +24,7 @@ With both, the local model answers most requests in under a second and the conne
 |---|---|---|---|
 | 48 GB or more | Qwen4 35B, 4-bit MLX | about 36 GB | 45 to 48 of 48, about 0.6 s a plan |
 | 16 to 32 GB | Holo-3.1-4B, 8-bit MLX | about 5 GB | 33 of 48, about 0.44 s a plan |
-| Any | nothing (Connected AI only) | 0.2 to 0.6 GB for the app | about 3.5 s a plan with Claude. With ChatGPT, 43 of 46 and about 7.5 s a plan |
+| Any | nothing (Connected AI only) | 0.2 to 0.6 GB for the app | about 3.5 s a plan with Claude. With ChatGPT, 45 of 48 and about 7.5 s a plan |
 
 Glide uses whichever chat model LM Studio has loaded, so there is nothing to set. The small model plans worse and is easier to trick, so use it in Hybrid mode with the safety switches on.
 
