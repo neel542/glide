@@ -7,6 +7,28 @@
   Say or type what you want done. Glide clicks and types it for you, with a model that runs on your own Mac.
 </p>
 
+## Download
+
+For a Mac with Apple silicon on macOS 14 or later. Paste this into Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/neel542/glide/main/install.sh | sh
+```
+
+It downloads the latest release, checks its SHA-256 checksum, and puts Glide in `~/Applications`. No admin password. [Read the script](install.sh) first if you like.
+
+Or download [Glide-mac.zip](https://github.com/neel542/glide/releases/latest/download/Glide-mac.zip) yourself, unzip it, move `Glide.app` into `~/Applications`, and run this once:
+
+```bash
+xattr -dr com.apple.quarantine ~/Applications/Glide.app
+```
+
+Glide is not notarized by Apple (that needs a paid developer account), so macOS refuses to open a downloaded copy until that line clears the "downloaded from the internet" flag.
+
+Then open Glide, turn on Accessibility from the bird in the menu bar, and [pick a model for your Mac](#pick-a-setup-for-your-macs-memory).
+
+On Windows, download [Glide.exe](https://github.com/neel542/glide/releases/latest/download/Glide.exe). It takes typed requests only. You can also [build Glide from source](#build-from-source).
+
 <p align="center">
   <img src="docs/shots/listening.png" alt="Glide's pill at the top of the screen, writing out a request while it is spoken" width="720">
 </p>
@@ -90,9 +112,9 @@ What the rows mean:
 
 **Other amounts of memory.** An 8 GB Mac can use Connected AI only. For 24 GB use the 16 GB row, and for 36 or 48 GB the 32 GB row. Qwen4 35B may just fit on 48 GB, but nobody has tried it. Or give this README to your coding agent, tell it how much memory your Mac has, and let it choose.
 
-## Install
+## Build from source
 
-You need an Apple Silicon Mac on macOS 14 or later, and Apple's Command Line Tools (`xcode-select --install`). Glide is built from source, and there is no download to double-click yet.
+The [download](#download) is the quick way. To build it yourself you need an Apple Silicon Mac on macOS 14 or later, and Apple's Command Line Tools (`xcode-select --install`).
 
 1. Get the code:
 
