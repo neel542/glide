@@ -226,3 +226,7 @@ Glide's tools work in any app that speaks MCP. From the menu, open **Use Glide f
 - [FluidAudio](https://github.com/FluidInference/FluidAudio) for speech in (Parakeet for the live words, Cohere Transcribe 2.0 for the finished ones) and speech out (Kokoro), on the Neural Engine.
 - [Holo 3.1](https://huggingface.co/mlx-community/Holo-3.1-0.8B-8bit) for finding things by sight.
 - [LM Studio](https://lmstudio.ai) for running the models on your Mac.
+
+## Licence
+
+MIT. You may use, change and share Glide, in paid work too, as long as the [LICENSE](LICENSE) file stays with it.
