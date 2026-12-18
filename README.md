@@ -23,6 +23,18 @@ There is a [Windows version](windows/README.md) too. It takes typed requests onl
 
 This is an early build, made and tested on one Mac. [docs/testing.md](docs/testing.md) lists what has been checked and what has not.
 
+## See it work
+
+On the model on this Mac: it searches DuckDuckGo in 1.2 s, then plays the first skydiving video in 1.7 s. The blue glow means the Mac's own model is working.
+
+<p align="center"><img src="docs/demo/glide-local-model.gif" alt="Glide on the Mac's own model: it searches DuckDuckGo for skydiving videos, then plays the first one" width="720"></p>
+
+Connected to Claude: asked for the top story on Hacker News, Claude opens the site, reads the page and answers in 12 s. The violet glow means Claude is working.
+
+<p align="center"><img src="docs/demo/glide-with-claude.gif" alt="Glide connected to Claude: it opens Hacker News and answers with the top story and its points" width="720"></p>
+
+Both were filmed live with no cuts, in a Chrome guest window.
+
 ## How fast it is
 
 Measured on the Mac Glide is built on, a Mac Studio (M5 Max, 64 GB), with Qwen4 35B as the model on the Mac:
