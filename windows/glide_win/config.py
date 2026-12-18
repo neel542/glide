@@ -28,7 +28,8 @@ KNOWN_SITES = [
 ]
 
 # Apps that run whatever is typed into them. Blocked unless `levels` names the app itself.
-RUNS_CODE = ["Terminal", "Windows Terminal", "Windows PowerShell", "PowerShell", "Command Prompt", "Git Bash", "Registry Editor", "Task Scheduler"]
+RUNS_CODE = ["Terminal", "Windows Terminal", "Windows PowerShell", "PowerShell", "Windows PowerShell ISE", "Command Prompt", "Git Bash", "Run",
+             "Registry Editor", "Task Scheduler"]
 
 
 def runs_code(app: str) -> bool:

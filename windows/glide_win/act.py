@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from . import apps as applist
 from . import guard
-from .screen import Fail
+from .screen import ROLES, Fail
 
 
 class Stop(Exception):
@@ -42,6 +42,7 @@ class Agent:
         self.confirm = confirm  # (Ask) -> bool, shows the question box
         self.screen = Screen()
         self.said = ""  # the request in hand, in the person's words
+        self.remote = False  # an AI app drives this agent: its "send it" is not the person's yes
         self.cancelled = threading.Event()
         self.last_human = lambda: 0.0  # monotonic time of the person's last real key press or click; set by the app
         self.on_target = None  # (rect or None, label, kind) for the overlay
@@ -107,7 +108,7 @@ class Agent:
         place = host or app or ""
         ask = Ask(what, v[1], place)
         # "Send it." is the yes: a request that is only the order for this very step is not asked a second time
-        if v[0] == "confirm" and (guard.orders(self.said, ask.verb) or (ask.always and ask.always in self.config.alwaysAllow)):
+        if v[0] == "confirm" and ((not self.remote and guard.orders(self.said, ask.verb)) or (ask.always and ask.always in self.config.alwaysAllow)):
             v = guard.ALLOW
         if v[0] == "deny":
             raise Stop("denied", v[1])
@@ -165,9 +166,10 @@ class Agent:
             if not keys.parse(chord):
                 raise Fail(f"unknown keys {chord}")
             winput.bring_to_front(s.hwnd)
+            if winput.foreground()[1] != s.pid:  # keys go to whatever is in front: only ever to the window that was read and judged
+                raise Fail("the window that was read is not in front; read the screen again")
             role, on = self._focused()
-            h, pid = winput.foreground()
-            self.gate(a, f"Press {chord}", on, focused_role=role, app=s.app if pid == s.pid else "", host=s.host if pid == s.pid else None)
+            self.gate(a, f"Press {chord}", on, focused_role=role, app=s.app, host=s.host)
             winput.chord(chord)
             self._mine()
             time.sleep(0.25)
@@ -178,6 +180,8 @@ class Agent:
             if text is None:
                 raise Fail("paste needs \"text\"")
             winput.bring_to_front(s.hwnd)
+            if winput.foreground()[1] != s.pid:  # ctrl+v goes to whatever is in front: only ever to the window that was read and judged
+                raise Fail("the window that was read is not in front; read the screen again")
             role, on = self._focused()
             v = self.gate(a, f'Paste "{text[:60]}"', on, focused_role=role, app=s.app, host=s.host)
             kept = winput.get_clipboard()
@@ -266,19 +270,26 @@ class Agent:
             return None, None
 
     def _check_point(self, x, y, label):
-        """Before a real click: the point must be on the window that was read, and what is really there passes the commit check too."""
+        """Before a real click: the point must be on the window that was read, and what is really there is judged as the click it gets:
+        a Buy button or a check that a person is there is refused whatever is switched off, and a commit word is asked about."""
         from . import winput
         root, pid = winput.root_at(x, y)
         if pid != self.screen.pid and pid != os.getpid():  # Glide's own overlay lets clicks through
             raise Fail(f'"{label}" is covered or off screen; read the screen again')
-        if self.config.askBeforeCommit:
-            try:
-                import uiautomation as auto
-                under = auto.ControlFromPoint(x, y).Name or ""
-            except Exception:
-                under = label
-            if under and under != label and guard.click("", under)[0] == "confirm":
-                self.ask(Ask(f'Click "{under}"', "This looks like it sends, deletes, pays or posts, and may not be undoable.", self.screen.app))
+        try:
+            import uiautomation as auto
+            c = auto.ControlFromPoint(x, y)
+            under, role = c.Name or "", ROLES.get(c.ControlTypeName, "")
+        except Exception:
+            under, role = label, ""
+        if under and under != label:
+            v = guard.judge({"do": "click"}, (role, under, False), None, None, None, self.config)
+            if v[0] == "deny" and role == "statictext":  # plain words there mean the click missed what was meant: aimed again, nothing clicked
+                raise Fail(f'the click would land on "{under}", not on "{label}"; click "{label}" by its own id')
+            if v[0] == "deny":
+                raise Stop("denied", v[1])
+            if v[0] == "confirm":
+                self.ask(Ask(f'Click "{under}"', v[1], self.screen.app))
 
     def _click(self, el) -> dict:
         from . import winput

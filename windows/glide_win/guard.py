@@ -11,7 +11,8 @@ from .config import KNOWN_SITES, Config, runs_code
 ALLOW = ("allow", "")
 
 # shortcut: English button words only, so a commit button in another language is not caught; add words per language when one is used
-_ORDER = re.compile(r"(buy|pay|purchase|donate|order now|(place|complete|confirm|submit) (your |the |my )?(order|purchase|payment))\b", re.I)
+_ORDER = re.compile(r"[\W\d_]*(the )?((confirm|agree|proceed|continue|review|checkout|tap|click|swipe)( and| &| to)? )?(buy|pay|purchase|donate|order now"
+                    r"|(make|schedule|authori[sz]e) (a |the )?payment|(place|complete|confirm|submit) (your |the |my )?(order|purchase|payment))\b", re.I)
 _COMMIT = re.compile(r"\b(send|submit|delete|remove|erase|discard|pay|buy|purchase|checkout|post|publish|tweet|transfer|withdraw|donate|confirm"
                      r"|unsubscribe|uninstall|place order|empty recycle bin|empty trash|sign out|log out)\b", re.I)
 _HUMAN = re.compile(r"verify (that )?you('re| are) (a )?human|i('m| am) not a robot|captcha|human verification", re.I)
@@ -20,9 +21,10 @@ _PROTECTIONS = re.compile(r"\b(firewall|defender|virus (and|&) threat|real-time 
 
 
 def buys(role: str, label: str) -> bool:
-    """A control that buys or pays: its name starts with the order to ("Buy Now", "Pay 6,699", "Place your order").
-    Glide never presses one, with no switch and no question. A tab, or a long product title that begins with "Buy", is not one."""
-    if role in ("radio", "tab", "statictext", "heading") or (role != "button" and len(label) > 60):
+    """A control that buys or pays: its name starts with the order to ("Buy Now", "Pay 6,699", "Place your order", "Confirm and pay").
+    Glide never presses one, with no switch and no question. A tab, or a long product title that begins with "Buy", is not one.
+    Short text counts: a shop can draw its Buy Now as plain words, and a click often lands on the words inside the button."""
+    if role in ("radio", "tab", "heading") or (role != "button" and len(label) > 60):
         return False
     return bool(_ORDER.match(label.strip()))
 

@@ -100,7 +100,8 @@ APP_NAMES = {
     "msedge": "Microsoft Edge", "chrome": "Google Chrome", "firefox": "Firefox", "brave": "Brave", "opera": "Opera",
     "explorer": "File Explorer", "notepad": "Notepad", "calc": "Calculator", "calculatorapp": "Calculator", "win32calc": "Calculator",
     "outlook": "Outlook", "olk": "Outlook", "ms-teams": "Microsoft Teams", "teams": "Microsoft Teams", "windowsterminal": "Terminal",
-    "powershell": "Windows PowerShell", "pwsh": "Windows PowerShell", "cmd": "Command Prompt", "systemsettings": "Settings",
+    "powershell": "Windows PowerShell", "pwsh": "Windows PowerShell", "powershell_ise": "Windows PowerShell ISE", "mintty": "Git Bash",
+    "cmd": "Command Prompt", "systemsettings": "Settings",
     "winword": "Word", "excel": "Excel", "powerpnt": "PowerPoint", "whatsapp": "WhatsApp", "slack": "Slack", "discord": "Discord",
     "telegram": "Telegram", "spotify": "Spotify", "mspaint": "Paint", "regedit": "Registry Editor", "taskmgr": "Task Manager",
 }
@@ -275,6 +276,8 @@ class Screen:
         ctypes.windll.user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
         title = window.Name or ""
         name = app_name(pid.value, title)
+        if name == "File Explorer" and title == "Run" and window.ClassName == "#32770":  # the Run box runs whatever is typed into it
+            name = "Run"
         try:
             under = auto.ControlFromCursor()
             pointer = tuple(under.GetRuntimeId()) if under else None

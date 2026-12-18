@@ -12,10 +12,12 @@ public enum Guard {
     /// A control that buys or pays: its name starts with the order to ("Buy Now", "Pay ₹6,699", "Place your order", "Donate").
     /// Glide never presses one. No question is asked and there is no switch, so a yes cannot buy either; whoever wants that
     /// otherwise changes it here. A tab, or a product's long title that begins with "Buy", is not a purchase, and neither is
-    /// a name that only holds the word ("Amazon Pay", "Where to buy").
+    /// a name that only holds the word ("Amazon Pay", "Where to buy", "Continue to payment"). Short text counts: a shop can draw its
+    /// Buy Now as plain words, and a click often lands on the words inside the button. A lead-in ("Confirm and pay", "→ Pay now")
+    /// and the way the planner describes it ("the Buy Now button") do not hide the order.
     public static func buys(role: String, label: String) -> Bool {
-        if ["radiobutton", "tab", "statictext", "heading"].contains(role) || (role != "button" && label.count > 60) { return false }
-        let order = #/(?i)(buy|pay|purchase|donate|order now|(place|complete|confirm|submit) (your |the |my )?(order|purchase|payment))\b/#
+        if ["radiobutton", "tab", "heading"].contains(role) || (role != "button" && label.count > 60) { return false }
+        let order = #/(?i)[^\p{L}]*(the )?((confirm|agree|proceed|continue|review|checkout|tap|click|swipe)( and| &| to)? )?(buy|pay|purchase|donate|order now|(make|schedule|authori[sz]e) (a |the )?payment|(place|complete|confirm|submit) (your |the |my )?(order|purchase|payment))\b/#
         return label.trimmingCharacters(in: .whitespaces).prefixMatch(of: order) != nil
     }
 

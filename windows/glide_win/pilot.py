@@ -310,7 +310,7 @@ class Pilot:
                 self.failed.append("FAILED: you gave no step and no answer. Do what the user asked now, or answer them in one short line.")
                 continue
             if not plan.actions:
-                return self._finished(plan.say, cloud)
+                return self._finished(plan.say, cloud, answer=True)
             shape = screen.get("elements", "") + json.dumps(plan.actions, sort_keys=True)
             if shape == before:
                 end = again("those same steps changed nothing on screen", "Nothing changed when I tried that. Say it another way.")
@@ -338,9 +338,10 @@ class Pilot:
         return stuck(f"the task did not finish in {rounds} rounds",
                      "That was more steps than I take in one go, so I stopped part way. Tell me the next step and I will carry on.")
 
-    def _finished(self, line, cloud):
-        # a task Claude was paid to work out is kept, so the same request replays next time with no model at all
-        if cloud and "\n" not in self.request:
+    def _finished(self, line, cloud, answer=False):
+        # a task Claude was paid to work out is kept, so the same request replays next time with no model at all;
+        # an answer is not: asked again, a question wants the answer, not the steps that found it
+        if cloud and not answer and "\n" not in self.request:
             try:
                 self.recipes.save(rec.make(self.request[:48], self.request, self.request, self.trail))
             except ValueError:

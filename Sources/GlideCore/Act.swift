@@ -239,7 +239,8 @@ public final class Agent {
         let kind = a["do"] as? String
         // nor does Glide buy or pay, by a click or by Return or Space on the control: that one is always the person's own
         if kind == "click" || kind == "burst" || (kind == "key" && [36, 76, 49].contains(Keys.parse(a["keys"] as? String ?? "")?.code ?? 0)),
-           Guard.buys(role: element?.role ?? "", label: element?.label ?? a["target"] as? String ?? "") {
+           Guard.buys(role: element?.role ?? "", label: element?.label ?? a["target"] as? String ?? "")
+            || Guard.buys(role: "", label: a["target"] as? String ?? "") {  // and as the planner described it: "Pay button" over a bare "₹6,699"
             return .deny("Glide does not buy or pay for things. That last click is yours.")
         }
         switch kind {
@@ -364,7 +365,8 @@ public final class Agent {
         var v = Agent.judge(a, element: element, focusedRole: focusedRole, app: app, host: host, config: config, request: said)
         // "Send it." is the yes: a request that is nothing but the order for this very step is not asked about a second time
         let place = host ?? app
-        if case .confirm(let why) = v, Agent.answered(why, what: what, place: place, request: said, before: before, config: config) { v = .allow }
+        // except when an AI app drives: its request text is its own, and a page it read can have put "send it" there (Always allow still counts)
+        if case .confirm(let why) = v, Agent.answered(why, what: what, place: place, request: remote ? "" : said, before: before, config: config) { v = .allow }
         if unknown, v == .allow, config.askBeforeCommit { v = .confirm("Glide found this by sight and cannot tell what the click will do.") }
         // With the question to the person off, a link nobody named is still not opened blind. A refusal is told to the planner as a step
         // that failed, so it reaches the goal another way (a search, the site's own menu) instead of stopping.
@@ -401,12 +403,21 @@ public final class Agent {
         return hit
     }
 
-    private func checkPoint(_ p: CGPoint, intended: String) throws {
+    private func checkPoint(_ p: CGPoint, intended: String, kind: String = "click") throws {
         guard screen.pid != 0, Screen.owner(at: p) == screen.pid else {
             throw Fail("\"\(intended)\" is covered or off screen; read the screen again")
         }
-        if config.askBeforeCommit, let under = Screen.describe(at: p, pid: screen.pid, wantPress: false), under.label != intended,
-           case .confirm(let why) = Guard.click(role: under.role, label: under.label) {
+        // something else under the point is judged as this very step: a Buy button or a check that a person is there is refused,
+        // whatever the switches say, and a burst is not aimed at anything a single click would be asked about
+        guard let under = Screen.describe(at: p, pid: screen.pid, wantPress: false), under.label != intended else { return }
+        switch Agent.judge(["do": kind], element: (under.role, under.label, under.secure), focusedRole: nil, app: nil, host: nil, config: config) {
+        case .allow: break
+        case .deny(let why):
+            // plain words there mean the click missed what was meant ("Pay me back" in a chat's last line): aimed again, not refused.
+            // Nothing is clicked either way, and the same words clicked by their own id are judged as themselves.
+            if under.role == "statictext" { throw Fail("the click would land on \"\(under.label)\", not on \"\(intended)\"; click \"\(intended)\" by its own id") }
+            throw Stop(status: "denied", detail: why)
+        case .confirm(let why):
             try ask("Click \"\(under.label)\"", why)
             try stillThere(p, under.label)
         }
@@ -787,7 +798,7 @@ public final class Agent {
                 // Escape twice or a new request. Measured on a click-speed site: 3,000 clicks counted in its 5 seconds (18 Dec 2026).
                 let times = min(max(Int(a["times"] as? String ?? "") ?? a["times"] as? Int ?? 1, 1), 20_000)
                 guard let p = centre else { throw Fail("could not press \"\(el.label)\"; read the screen again") }
-                try checkPoint(p, intended: el.label)
+                try checkPoint(p, intended: el.label, kind: "burst")
                 NSRunningApplication(processIdentifier: screen.pid)?.activate()
                 CFRunLoopRunInMode(.defaultMode, 0.05, false)
                 // A click test's start button turns into its click area, and a counter changes its number: those are clicked on.
@@ -922,6 +933,12 @@ public final class Agent {
             // the same role names the screen list uses, so a search field is known as one
             let role = focused.flatMap { Screen.describe($0, wantPress: false)?.role } ?? focused.flatMap { axCopy($0, kAXRoleAttribute) as? String }.map { String($0.dropFirst(2)).lowercased() }
             let on = focused.flatMap { Screen.describe($0, wantPress: false) }.map { (role: $0.role, label: $0.label, secure: $0.secure) }
+            // Return in a one-line box of a web form submits the form, which presses its main button. On a page that shows a buy or pay
+            // control that could be the purchase, so the button meant is clicked instead, and that click is judged.
+            if [36, 76].contains(code), pid == screen.pid, screen.host != nil, role == "textfield", on?.label.contains(#/(?i)\bsearch\b/#) != true,
+               screen.elements.values.contains(where: { $0.role == "button" && Guard.buys(role: $0.role, label: $0.label) }) {  // only a button submits a form
+                throw Fail("Return in this box would submit the form, and this page has a buy or pay button. Click the button you mean instead")
+            }
             _ = try gate(a, "Press \(keys)", element: on, focusedRole: role, app: app.localizedName ?? "", host: pid == screen.pid ? screen.host : nil)
             let w = Watch(pid)
             chord(code, flags, pid: pid)

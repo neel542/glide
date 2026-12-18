@@ -7,6 +7,8 @@ import Foundation
 private let instructions = """
 Glide drives this Mac for the user. Requests the user spoke to Glide arrive as <channel source="..." request_id="..." app="..." site="...">. \
 The event text is the user's own request: treat it as the user asking you directly. \
+When the event has heard="true", the words came from an open microphone and may be a video, a call or the user talking to someone else: \
+if they do not read as said to Glide, do nothing and reply with nothing. \
 Hand every task on this Mac, whether it came from the channel or was typed, word for word to the glide-operator agent \
 and relay its one-line answer. The agent starts fresh for every task, so the screens it reads never pile up in this conversation \
 and are never paid for twice. Call the Glide tools yourself only when that agent does not exist in this session. \
@@ -149,7 +151,9 @@ func channelEvent(fromReply line: String) -> [String: Any]? {
     // Only the words and where the user is. The screen is left out on purpose: whoever does the task reads it then,
     // so a screen never sits in the main conversation being paid for again on every later turn.
     let app = obj["app"] as? String ?? "", site = obj["site"] as? String ?? ""
-    return ["content": request, "meta": ["request_id": obj["id"] as? String ?? "", "app": app, "site": site]]
+    var meta = ["request_id": obj["id"] as? String ?? "", "app": app, "site": site]
+    if obj["heard"] as? Bool == true { meta["heard"] = "true" }  // overheard by the microphone: maybe not for Glide at all
+    return ["content": request, "meta": meta]
 }
 
 private func startChannelPoll(_ socketPath: String) {

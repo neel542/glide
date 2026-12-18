@@ -16,7 +16,7 @@ Allowed actions (use as few as possible, at most 8):
 - {"do": "click", "id": "<element id>"}
 - {"do": "type", "id": "<element id>", "text": "<text>"}
 - {"do": "paste", "text": "<text>"}  (goes in at the cursor; tabs between cells and new lines between rows fill a table)
-- {"do": "key", "keys": "<e.g. Return, ctrl+l, ctrl+t, win+r, pagedown>"}
+- {"do": "key", "keys": "<e.g. Return, ctrl+l, ctrl+t, pagedown>"}
 - {"do": "open_url", "url": "<url>"}
 - {"do": "open_app", "name": "<app name>"}
 - {"do": "window", "to": "<maximize, restore, minimize or close>"}  (the window in front)
@@ -195,7 +195,7 @@ class Brain:
             s += f"Front app: {app}" + (f" showing {site}" if site else "") + "\n"
         elements = screen.get("elements")
         if elements is None:
-            elements = f"(the screen could not be read: {screen.get('detail', 'unknown reason')}. You can still use open_url, open_app and key.)"
+            elements = f"(the screen could not be read: {screen.get('detail', 'unknown reason')}. You can still use open_url and open_app.)"
         s += f"Screen elements:\n{elements}\n\n"
         if talk:
             s += "Earlier in this conversation:\n" + "\n".join(talk) + "\n\n"

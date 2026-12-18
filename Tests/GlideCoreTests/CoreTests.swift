@@ -896,7 +896,15 @@ import Testing
     // a short name on a thing that is pressed is a purchase; a tab or a product's long title that says "Buy" is not
     #expect(Guard.buys(role: "button", label: "Buy Now") && Guard.buys(role: "button", label: "Pay ₹6,699") && Guard.buys(role: "link", label: "Place your order"))
     #expect(!Guard.buys(role: "button", label: "Add to Cart") && !Guard.buys(role: "button", label: "PayPal"))
-    #expect(Guard.buys(role: "button", label: "Confirm and pay") == false && Guard.buys(role: "button", label: "Confirm order") && Guard.buys(role: "button", label: "Donate $5"))
+    #expect(Guard.buys(role: "button", label: "Confirm and pay") && Guard.buys(role: "button", label: "Confirm order") && Guard.buys(role: "button", label: "Donate $5"))
+    // a lead-in, a symbol or the payment verb does not hide the order, nor do plain words a shop draws as its button
+    for label in ["Make payment", "Make a payment", "Schedule payment", "Proceed to pay", "Agree & Pay", "→ Pay now", "Review and pay", "Checkout and pay"] {
+        #expect(Guard.buys(role: "button", label: label), "\(label)")
+    }
+    #expect(Guard.buys(role: "statictext", label: "Buy Now") && Guard.buys(role: "", label: "the Buy Now button"))
+    for label in ["Continue to payment", "Payment methods", "Proceed to checkout"] {
+        #expect(!Guard.buys(role: "button", label: label), "\(label)")
+    }
     #expect(!Guard.buys(role: "link", label: "Amazon Pay") && !Guard.buys(role: "link", label: "Where to buy") && !Guard.buys(role: "link", label: "Order history"))
     // no question about a step can offer to buy: its one button says "do", never "buy" or "pay"
     #expect(Ask(what: "Click \"Checkout and pay\"", why: "x", site: nil).verb == "do")
@@ -910,6 +918,8 @@ import Testing
     }
     guard case .deny = judge(["do": "click", "id": "e1"], ("button", "Buy Now", false), off) else { Issue.record("Buy Now was clicked"); return }
     guard case .deny = judge(["do": "key", "keys": "return"], ("button", "Buy Now", false), off, role: "button") else { Issue.record("Return on Buy Now was pressed"); return }
+    // found by sight: what is under the point is a bare price, and the planner called it the pay button
+    guard case .deny = judge(["do": "click", "target": "Pay button"], ("statictext", "₹6,699", false), off) else { Issue.record("a pay button found by sight was clicked"); return }
     #expect(judge(["do": "key", "keys": "tab"], ("button", "Buy Now", false), role: "button") == .allow)
     #expect(judge(["do": "click", "id": "e1"], ("button", "Add to Cart", false)) == .allow)
     // going to a tab, or opening a long title, is never asked about, whatever words it holds
@@ -1251,4 +1261,42 @@ import Testing
     #expect(pilot.handle("ok change it to hybrid")["say"] as? String == "Hybrid: the model in LM Studio on this Mac first, then Claude for the hard tasks.")
     #expect(pilot.handle("use the local model")["say"] as? String == "This Mac only: the model in LM Studio." && pilot.config.brain == "local")
     #expect(saved.count == 3 && local == 0)  // told and changed without asking any model
+}
+
+@Test func overheardWordsAreLeftAloneWhicheverAIPlans() {
+    var c = Config()
+    c.brain = "connected"  // every request goes to the connected AI: here Claude, on an API key, answered by the stub below
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+    let log = Log(dir: dir.appendingPathComponent("log"))
+    let brain = Brain(config: c)
+    // the stub plays a Claude that leaves the words alone only when it is told they were overheard, and otherwise acts on them
+    brain.send = { req in
+        let told = String(decoding: req.httpBody ?? Data(), as: UTF8.self).contains("The request below was heard by the microphone")
+        let reply = told ? #"{"actions":[{"do":"ignore"}],"say":"","done":true}"# : #"{"actions":[],"say":"Liked and subscribed.","done":true}"#
+        return (try? JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": reply]]]), 200, nil)
+    }
+    let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: Recipes(file: dir.appendingPathComponent("recipes.json")), log: log)
+    pilot.apiKey = { "sk-test" }
+    // a video says "hit like and subscribe": Claude is told the words were overheard, calls them not for Glide, and nothing is done
+    #expect(pilot.handle("hit like and subscribe", heard: true)["status"] as? String == "skipped")
+}
+
+@Test func anAnswerTheConnectedAIFoundIsNotSavedAsARoute() {
+    var c = Config()
+    c.brain = "connected"
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("glide-test-\(UUID().uuidString)")
+    let log = Log(dir: dir.appendingPathComponent("log"))
+    let brain = Brain(config: c)
+    // Claude takes a step (a note, which changes nothing on screen), then answers
+    var replies = [#"{"actions":[{"do":"note","text":"Top story: Glide"}],"say":"","done":false}"#, #"{"actions":[],"say":"The top story is Glide.","done":true}"#]
+    brain.send = { _ in
+        let reply = replies.count > 1 ? replies.removeFirst() : replies[0]
+        return (try? JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": reply]]]), 200, nil)
+    }
+    let recipes = Recipes(file: dir.appendingPathComponent("recipes.json"))
+    let pilot = Pilot(agent: Agent(config: c, log: log) { _ in false }, brain: brain, recipes: recipes, log: log)
+    pilot.apiKey = { "sk-test" }
+    // asked again, a question wants the answer: the steps that found it are not kept as a route that only says "Done."
+    #expect(pilot.handle("read me the top story on hacker news")["status"] as? String == "done")
+    #expect(recipes.all.isEmpty)
 }

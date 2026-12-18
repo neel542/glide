@@ -102,6 +102,11 @@ class Safety(unittest.TestCase):
         for label in ("Buy Now", "Pay 499", "Place your order", "Purchase", "Complete payment"):
             self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", label, False), config=off), "deny", label)
         self.assertEqual(judge({"do": "key", "keys": "Return"}, ("button", "Buy Now", False), config=off), "deny")
+        # plain words a shop draws as its button, and a lead-in before the order, are refused the same way
+        for label in ("Confirm and pay", "Make a payment", "Proceed to pay"):
+            self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", label, False), config=off), "deny", label)
+        self.assertEqual(judge({"do": "click", "id": "e1"}, ("statictext", "Buy Now", False), config=off), "deny")
+        self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", "Continue to payment", False), config=off), "allow")
         self.assertEqual(judge({"do": "click", "id": "e1"}, ("button", "Add to Cart", False)), "allow")
         self.assertEqual(judge({"do": "click", "id": "e1"}, ("tab", "Buy now - Shop", False)), "allow")
 
@@ -404,8 +409,39 @@ class MCP(unittest.TestCase):
             got = s.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                             "params": {"name": "execute_plan", "arguments": {"request": "send it", "actions": [{"do": "click", "id": "e3"}]}}})
             self.assertTrue(got["result"]["content"][0]["text"].startswith("denied at step 1"))
+            # "send it" written by the AI app (or put there by a page it read) is not the person's yes: Send is still asked about
+            got = s.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                            "params": {"name": "execute_plan", "arguments": {"request": "send it", "actions": [{"do": "click", "id": "e2"}]}}})
+            self.assertTrue(got["result"]["content"][0]["text"].startswith("declined at step 1"), got["result"]["content"][0]["text"])
             self.assertIsNone(s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             self.assertEqual(s.handle({"jsonrpc": "2.0", "id": 5, "method": "nope"})["error"]["code"], -32601)
+
+
+class PointCheck(unittest.TestCase):
+    """What is really under a click is judged as that click: a Buy button there is refused, plain words there are aimed at again."""
+
+    def check(self, name, control_type):
+        import types
+        from unittest import mock
+        import glide_win
+        with tempfile.TemporaryDirectory() as d:
+            a = Agent(Config(askBeforeCommit=False), Log(Path(d) / "log"), lambda ask: True)
+            a.screen.pid = 7
+            winput = types.SimpleNamespace(root_at=lambda x, y: (None, 7))
+            auto = types.SimpleNamespace(ControlFromPoint=lambda x, y: types.SimpleNamespace(Name=name, ControlTypeName=control_type))
+            with mock.patch.dict(sys.modules, {"glide_win.winput": winput, "uiautomation": auto}), \
+                    mock.patch.object(glide_win, "winput", winput, create=True):
+                a._check_point(1, 2, "Mummy")
+
+    def test_a_buy_button_under_the_click_is_refused(self):
+        from glide_win.act import Stop
+        with self.assertRaises(Stop):
+            self.check("Buy now", "ButtonControl")
+
+    def test_plain_words_under_the_click_are_aimed_at_again(self):
+        with self.assertRaises(screen.Fail):
+            self.check("Pay me back tomorrow", "TextControl")
+        self.check("Mummy", "TextControl")  # the thing meant: nothing to judge again
 
 
 class ComApartment(unittest.TestCase):

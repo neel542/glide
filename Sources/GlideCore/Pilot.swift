@@ -594,8 +594,9 @@ public final class Pilot {
             !cloud && config.brain == "auto" && reachable ? handOff(why) : finish(.stopped, "error", Pilot.plain(line))
         }
         // A task the connected AI was paid to work out is kept, so the same request replays next time with no model at all.
+        // An answer is not: asked again, a question wants the answer, not the steps that found it.
         func finished(_ line: String, read: Bool = false) -> [String: Any] {
-            if cloud, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
+            if cloud, !read, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
                 recipes.save(recipe)
             }
             return finish(.idle, "done", Pilot.account(trail, said: line, read: read) ?? line)
@@ -606,7 +607,7 @@ public final class Pilot {
         // Local rounds are free, so a long task gets room. What ends a task that is going nowhere is the same steps on the same screen.
         for round in 0..<(cloud ? 12 : 20) {
             if agent.cancelled { return finish(.idle, "cancelled", "") }
-            let quiet = unsure && round == 0 && !cloud  // nothing lights up for words that may be a video or a call
+            let quiet = unsure && round == 0 && trail.isEmpty  // nothing lights up for words that may be a video or a call, and whoever plans is told
             if !quiet { onState?(cloud ? .thinkingClaude : .thinkingLocal, text) }
             var plan: Plan
             // a plan made elsewhere only gets a screen the settings allow out of this Mac
@@ -793,7 +794,7 @@ public final class Pilot {
         // Claude gets the words and where the user is, never the screen itself: it reads that when it starts the task.
         // Apps kept on this Mac by the settings are not even named.
         let seen = cloudScreen()
-        let msg: [String: Any] = ["status": "ok", "id": "r\(asked)", "request": request, "app": seen["app"] ?? "", "site": seen["site"] ?? ""]
+        let msg: [String: Any] = ["status": "ok", "id": "r\(asked)", "request": request, "app": seen["app"] ?? "", "site": seen["site"] ?? "", "heard": unsure]
         lock.lock()
         pending = msg
         lock.unlock()

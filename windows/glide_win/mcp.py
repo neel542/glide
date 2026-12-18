@@ -69,6 +69,7 @@ def brief(tool: str, r: dict) -> str:
 class Server:
     def __init__(self, agent, recipes, log, history=None):
         self.agent, self.recipes, self.log, self.history = agent, recipes, log, history
+        agent.remote = True  # every request here is written by the AI app, so "send it" in it is never the person's yes
         self.last = None  # (request, steps that ran) of the last execute_plan that finished
 
     def call(self, name: str, args: dict) -> dict:
