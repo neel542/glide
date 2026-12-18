@@ -1120,6 +1120,7 @@ import Testing
     #expect(Pilot.account([], said: "Hello.") == nil)
     #expect(Pilot.account([["do": "note", "text": "the price is 40"], ["do": "point", "label": "Price"]], said: "It costs 40.") == nil)
     #expect(Pilot.account([["do": "look"], ["do": "click", "label": "Play"]], said: "The video is playing.") == "The video is playing. (Clicked Play.)")
+    #expect(Pilot.account([["do": "click", "label": "Search"]], said: "It has 412 points.", read: true) == "It has 412 points. (Clicked Search.)")
 
     // the person's own names, one heard word at a time
     #expect(Sentences.spelled("If Anita has signed it off, sellerize is \"updated\".", words: ["Anitha", " Sellerise"]) == "If Anitha has signed it off, Sellerise is \"updated\".")

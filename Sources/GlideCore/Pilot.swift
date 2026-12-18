@@ -272,7 +272,9 @@ public final class Pilot {
     /// What Glide did, said from the steps that ran. The planner writes its line before anything happens, and it has claimed what
     /// was not done ("Closed the tab." over a click on New tab, 17 Dec 2026), so once a step has changed something its line is not
     /// the reply. Nil when nothing was changed (an answer, a summary, something pointed at): then the planner's words stand.
-    static func account(_ trail: [[String: Any]], said: String) -> String? {
+    /// `read`: the line came from a plan with no steps, written after the earlier ones ran and the screen was read again, so it
+    /// is an answer and stays (18 Dec 2026: Claude read the top story off Hacker News and the reply said only "Opened news.ycombinator.com.").
+    static func account(_ trail: [[String: Any]], said: String, read: Bool = false) -> String? {
         let reads: Set = ["note", "look", "point", "circle", "wait_for", "ignore", "ask_user"]
         let past = ["click": "clicked", "type": "typed", "add": "added", "press": "pressed", "open": "opened", "paste": "pasted",
                     "close": "closed", "save": "saved", "window:": "changed the window:"]
@@ -288,7 +290,7 @@ public final class Pilot {
         var line = told.count <= 3 ? told.joined(separator: ", then ") : "\(told.count) steps, the last: \(last)"
         line = line.prefix(1).uppercased() + line.dropFirst() + "."
         // what was noted or looked at was for an answer, and the planner's line carries it: it stays, with what was done after it
-        let answered = trail.contains { ["note", "look"].contains($0["do"] as? String ?? "") } && !said.isEmpty
+        let answered = (read || trail.contains { ["note", "look"].contains($0["do"] as? String ?? "") }) && !said.isEmpty
         return answered ? "\(said) (\(line))" : line
     }
 
@@ -592,11 +594,11 @@ public final class Pilot {
             !cloud && config.brain == "auto" && reachable ? handOff(why) : finish(.stopped, "error", Pilot.plain(line))
         }
         // A task the connected AI was paid to work out is kept, so the same request replays next time with no model at all.
-        func finished(_ line: String) -> [String: Any] {
+        func finished(_ line: String, read: Bool = false) -> [String: Any] {
             if cloud, !request.contains("\n"), let recipe = try? Recipes.make(name: String(request.prefix(48)), trigger: request, request: request, trail: trail) {
                 recipes.save(recipe)
             }
-            return finish(.idle, "done", Pilot.account(trail, said: line) ?? line)
+            return finish(.idle, "done", Pilot.account(trail, said: line, read: read) ?? line)
         }
         let name = key == Brain.onChatGPT ? "ChatGPT" : "Claude"
         if cloud { via = key == Brain.onPlan || key == Brain.onChatGPT ? "\(name), on your plan" : "Claude, on your key" }
@@ -608,7 +610,7 @@ public final class Pilot {
             if !quiet { onState?(cloud ? .thinkingClaude : .thinkingLocal, text) }
             var plan: Plan
             // a plan made elsewhere only gets a screen the settings allow out of this Mac
-            let screen = cloud ? cloudScreen() : agent.read()
+            let screen = cloud ? cloudScreen(reading: Pilot.isQuestion(text)) : agent.read()
             if !cloud, config.level(app: agent.screen.appName, host: agent.screen.host) == "look" { sawKept = true }
             do {
                 // a picture of the screen and the talk so far stay on this Mac: Claude plans from the request and the list
@@ -684,7 +686,7 @@ public final class Pilot {
                 failed.append("FAILED: you gave no step and no answer. Do what the user asked now, or answer them in one short line.")
                 continue
             }
-            if plan.actions.isEmpty { return finished(plan.say) }
+            if plan.actions.isEmpty { return finished(plan.say, read: true) }
             let looked = plan.actions.contains { $0["do"] as? String == "look" }
             if cloud, looked {
                 if let end = again("look (a picture of the screen never leaves this Mac)", "Claude needed to see the screen, and pictures of it stay on this Mac.") { return end }
@@ -757,8 +759,9 @@ public final class Pilot {
     }
 
     /// What is on screen, for a plan made away from this Mac. Apps set to look or blocked stay here.
-    private func cloudScreen(app: String? = nil) -> [String: Any] {
-        (agent.tabs, agent.reading) = (true, false)  // not what the last request said here happened to leave behind
+    /// `reading`: the request is a question about the page, so Claude or ChatGPT gets the longer list the local model gets for one.
+    private func cloudScreen(app: String? = nil, reading: Bool = false) -> [String: Any] {
+        (agent.tabs, agent.reading) = (true, reading)  // not what the last request said here happened to leave behind
         let s = agent.read(app: app)
         // what leaves this Mac never names the app or site that was held back
         let kept: [String: Any] = ["status": "error", "detail": "that app or site is kept on this Mac by Glide's settings, so it is not sent anywhere"]
